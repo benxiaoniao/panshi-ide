@@ -1,0 +1,15 @@
+# 本地工作区 / 临时产物
+.panshi/
+dist/
+m0/
+
+# 日志与系统垃圾
+*.log
+Thumbs.db
+.DS_Store
+
+# 依赖 / 缓存
+node_modules/
+__pycache__/
+*.pyc
+target/

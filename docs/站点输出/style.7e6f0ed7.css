@@ -1,0 +1,48 @@
+/* 基石站点的默认样式（由「站点」模块写出） */
+:root {
+  --bg: #f7f8fa; --fg: #1f2430; --muted: #5c6370; --line: #e4e7ec;
+  --card: #ffffff; --accent: #1a5fb4; --accent-soft: #eaf1fb;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 16px/1.75 "Segoe UI", "Microsoft YaHei", -apple-system, sans-serif;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+header.top {
+  background: var(--card); border-bottom: 1px solid var(--line);
+  padding: 14px 28px; display: flex; align-items: center; gap: 28px;
+  position: sticky; top: 0; z-index: 2;
+}
+.brand { font-size: 20px; font-weight: 700; letter-spacing: .04em; }
+.brand span { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 6px; }
+nav a { margin-right: 18px; color: var(--muted); font-size: 15px; }
+nav a.now { color: var(--accent); font-weight: 600; }
+main { max-width: 960px; margin: 0 auto; padding: 32px 28px 64px; }
+h1 { font-size: 30px; margin: 8px 0 6px; }
+h2 { font-size: 20px; margin: 34px 0 12px; padding-bottom: 6px;
+     border-bottom: 1px solid var(--line); }
+.lead { color: var(--muted); font-size: 17px; margin: 0 0 26px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+         gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+        padding: 16px 18px; }
+.card .k { color: var(--muted); font-size: 13px; }
+.card .v { font-size: 26px; font-weight: 700; margin-top: 4px; }
+table { width: 100%; border-collapse: collapse; background: var(--card);
+        border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line);
+         vertical-align: top; font-size: 15px; }
+th { background: var(--accent-soft); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+code { background: #eef1f5; padding: 1px 5px; border-radius: 4px;
+       font-family: "Cascadia Code", Consolas, monospace; font-size: 14px; }
+pre { background: #1f2430; color: #e6e9ef; padding: 14px 16px; border-radius: 8px;
+      overflow-x: auto; }
+pre code { background: none; color: inherit; padding: 0; }
+footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 13px;
+         padding: 18px 28px 40px; max-width: 960px; margin: 0 auto; }
+
+.lead{color:var(--muted)} .badge{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:12px;margin-left:8px}

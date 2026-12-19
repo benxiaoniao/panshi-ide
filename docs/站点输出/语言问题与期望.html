@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>语言问题与期望记录</title>
+<link rel="stylesheet" href="style.7e6f0ed7.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">磐石 IDE<span>基石语言写的桌面工作台</span></div>
+  <nav><a href="index.html">首页</a><a href="0.1.1-路径图.html">磐石 IDE 0.1.1 路径图</a><a href="M0验证报告.html">M0 技术验证报告</a><a href="M1验收报告.html">M1 工作台骨架 验收报告</a><a href="性能实录.html">磐石 IDE 性能实录（M5-3）</a><a href="语言卡-0.3.12.html">基石（jishi）语言卡 v0.3.12（94b79abb）</a><a href="语言卡-0.3.9.html">基石（jishi）语言卡 v0.3.9（a3dcb0a4）</a><a href="语言卡-0.4.0.html">基石（jishi）语言卡 v0.4.0（9e3740f0）</a><a class="now" href="语言问题与期望.html">语言问题与期望记录</a><a href="路径图.html">磐石 IDE 路径图</a></nav>
+</header>
+<main>
+<h1>语言问题与期望记录</h1>
+<blockquote>用途：磐石 IDE 用基石语言编写，开发中撞到的语言缺口、观察到的问题、期望的新功能都记在这里， 供后续升级<strong>基石</strong>（benxiaoniao/JISHI）与<strong>砾</strong>（benxiaoniao/LI-JISHI-Micro）参考。 每条含：场景 / 现状与证据 / 期望 / 现用变通 / 状态。状态：<code>待提</code> → <code>已提</code> → <code>已排期</code> → <code>已落地</code> → <code>IDE已迁移</code>。 关联：<a href="路径图.md">路径图.md</a> 第五节「语言升级并行轨道」。  基线：基石 v0.3.4（2026-11-16）、砾 v0.1.1（2026-11-15）。记录日期 2026-11-17。 <strong>2026-11-22 复核</strong>：基石 v0.3.6（M210–M224）已把 P0 缺口几乎全部落地 （L-1/L-2/L-3/L-5/L-9/L-10/L-11/L-12、O-8/O-9/O-10），磐石 IDE 按条目做「变通→原生」迁移。 <strong>2026-11-28 复核</strong>：基石 v0.3.7（M225–M238）再落地 <strong>L-4（串口三平台）/ L-6（文件监视）/ L-13（进程字节级读，LSP/DAP 直连）/ L-7（外部调用 FFI）/ L-8（运行期加载包 包.加载）/ L-2 增强（M229 页面↔宿主双向）</strong>。 IDE 已完成迁移：行桥删除（LSP/DAP 直连）、PS 串口助手删除（原生串口）、文件监视接入（树自动刷新）。 复核方式：CHANGELOG 对读 + 本机实测（<code>verify036/</code> V1–V4 全过 + 集成测试三连）。 ⚠️ 0.3.7 实测发现一处新 bug（O-12：进程.读块 小数超时），规避与记录见 O-12。</blockquote>
+<hr>
+<h2>一、基石语言期望（按优先级）</h2>
+<h3>L-1【P0】长驻子进程句柄与交互管道</h3>
+<ul><li><strong>场景</strong>：IDE 要驱动 <code>jishi lsp</code> / <code>jishi dap</code> / <code>jishi mcp</code>（都是 stdio 长驻服务器）、<code>jmrun --dbg</code>（NDJSON 调试会话）、串口助手、AI agent 的工具执行。这是 IDE 语言服务与调试的<strong>命脉</strong>。</li><li><strong>现状</strong>：<code>系统.执行详细</code> 是一次性阻塞调用，返回 <code>{输出, 错误, 退出码}</code>（2026-11-17 本机实测）。方法对象表只有 列表/字典/文本/集合/文件/小数 六类（<code>--dump-methods</code>），<strong>没有进程句柄</strong>；无法向运行中的子进程写 stdin、无法流式读 stdout、无法终止/查询存活。</li><li><strong>期望 API 草案</strong>（中文关键字风格，供参考）：</li></ul>
+<pre><code class="python">  导入 进程
+  令 p = 进程.启动(&quot;jishi&quot;, [&quot;lsp&quot;], 目录=工程根)   # 返回句柄，不阻塞
+  p.写行(请求文本)          # stdin
+  令 行 = p.读行(超时=5)     # stdout 按行；或 p.读可用() 非阻塞
+  令  err = p.读错误行()     # stderr 分流
+  p.在运行()                # 存活查询
+  p.终止()                  # 优雅→强杀两段
+  p.等待(超时=…)            # 回收，取退出码</code></pre>
+<p>可选进阶：<code>进程.当(句柄, &quot;输出&quot;, 处理函数)</code> 事件回调（与窗口.当 同风格）。</p>
+<ul><li><strong>现用变通</strong>：① Node 单文件 stdio↔TCP 中继助手（helpers/，~100 行），基石客户端走 TCP/HTTP 轮询；② PowerShell <code>Start-Process -RedirectStandardOutput 文件</code> + 基石轮询文件（只适合单向输出场景）。M0 验证①真跑通后才采用。</li><li><strong>拆除条件</strong>：本条落地后，helpers/ 中继与 PS 进程包装全部移除，LSP/DAP/串口/MCP 客户端改原生。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M217 <code>进程</code> 模块：启动/写文本/写行/读行/读错误行/在运行/终止/等待/退出码/进程号/存在，argv 形态不过 shell，选项 目录/环境/合并错误；宿主侧读线程，等待只等直接子进程——O-2 坑3 一并根治）。本机实测 <code>verify036/v2_进程与LSP.jsh</code> 全过（回声/分流/终止/等待 + 驱动 jishi lsp 全链路）。</li><li><strong>遗留</strong>：无字节级读 ⇒ LSP/DAP 分帧驱动受阻，见 <strong>L-13</strong>。</li><li><strong>备注</strong>：官方 0.4.0 计划（性能 IC+JIT、桌面深化）不含此项；D80 不做语言级线程——本条<strong>不是线程</strong>，是子进程 IO 句柄，与 D80 不冲突（宿主侧 Rust 本就有进程能力，只差暴露给语言）。</li></ul>
+<h3>L-2【P0】宿主↔页面双向 RPC / 推送通道</h3>
+<ul><li><strong>场景</strong>：IDE 前端是 Monaco（纯 JS 页面），核心逻辑在基石宿主。诊断更新、构建进度、串口数据、AI 回复都需要<strong>宿主主动推给页面</strong>。</li><li><strong>现状</strong>：窗口 ABI3 <strong>页面→宿主单向</strong>（仅设标题/关窗），设计原因见 D104（wasm 同步执行 vs IPC 异步，要回值得改异步续体）；宿主→页面事件仅菜单/拖放等四类、<strong>只带一个文本参数</strong>（M175 <code>窗口.当</code>）。无 WebSocket（全库未见）。HTTP服务端一问一答就关，无 SSE。</li><li><strong>期望</strong>（三选一或组合，按实现成本排）：</li><ul><li><code>窗口.调用页面(句柄, 函数名, 参数文本)</code> + 页面侧注册回调（最小改动：把现有单向 ABI 扩成双向，载荷先文本/JSON 字符串）；</li><li>HTTP服务端支持 <strong>SSE 或 WebSocket</strong> 升级（<code>启动(端口, 处理, 推送=真)</code>），页面 EventSource 订阅——这条同时解决 L-3 的一半；</li><li>窗口事件载荷 JSON 化（即 L-9，最小但不够）。</li></ul><li><strong>现用变通</strong>：页面 100–200ms 短轮询 <code>GET /events</code>，宿主侧全局事件队列由 RPC 处理函数填充。可用但有延迟与空转。</li><li><strong>拆除条件</strong>：任一方案落地后，/events 轮询改推送。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M218 <code>窗口.调用页面(句柄, 事件名, 载荷)</code>：宿主走 EventLoopProxy→evaluate_script 调页面 <code>window.__jishiWin(事件, 参数)</code>，事件名统一为 <code>调用</code>、载荷 <code>{&quot;函数&quot;: 名, &quot;载荷&quot;: 原样}</code> JSON；页面没起来时排队，页面以 IPC <code>{&quot;op&quot;:&quot;宿主事件就绪&quot;}</code> 登记就绪后补发——与当初备注设想的「宿主直接对 WebView evaluate_script」一致）。本机实测 <code>verify036/v1_单进程壳.jsh</code>：宿主推 3 条心跳，页面 3 条全收到并回执。</li><li><strong>IDE 侧</strong>：/events 轮询与 events.poll 随单进程壳迁移一并拆除（见迁移记录）。</li></ul>
+<h3>L-3【P1】HTTP服务端非阻塞 / 后台任务槽</h3>
+<ul><li><strong>场景</strong>：<code>HTTP服务端.启动</code> 是阻塞循环（规格 §7.18）。IDE 宿主主线程被服务占用后，构建/下载/文件监视等后台工作无处安放；构建期间整个 RPC 冻结，UI 不能取消、不能并行操作。</li><li><strong>现状</strong>：处理函数内可做任何事（文件/子进程/网络），但一次一个请求、同步执行；<code>并发</code> 模块仅批量 IO（批量读/并行取/批量摘要，≤32 路，不跑用户函数）。</li><li><strong>期望</strong>：宿主侧<strong>后台任务槽</strong>（不是通用线程，尊重 D80）：</li></ul>
+<pre><code class="python">  导入 后台
+  令 t = 后台.跑(函数, 参数)     # 宿主线程池执行，语言级无锁
+  t.完成() / t.结果() / t.取消()
+  # 或：HTTP服务端.启动(…, 非阻塞=真) 返回句柄，主程序继续跑自己的循环</code></pre>
+<p>结果回主线程 via 事件队列（与 L-2 推送合流）。</p>
+<ul><li><strong>现用变通</strong>：v0 接受同步构建（窗口.进度 在构建前后设置）；异步场景用 PS Start-Process 重定向文件 + 轮询（M0 0-7 验证）。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M218 <code>HTTP服务端.启动非阻塞(端口, 处理函数)</code> → 服务句柄，句柄方法 <code>处理一轮(最多=1)/端口()/请求数()/关闭()</code>；不开线程，处理函数跑在宿主自己的循环线程上，单 VM 单线程）。本机实测 <code>verify036/v1_单进程壳.jsh</code> 全过（1000 拍空转 + RPC 往返 + 页面伺服同进程）。</li><li><strong>边界（如实记）</strong>：处理函数仍同步执行——<strong>长活（构建/下载）会冻住那一拍</strong>。IDE 的异步化改用 <code>进程.启动</code> 起子进程 + 常驻拍里轮询（见迁移记录），后台任务槽（宿主线程池跑用户函数）仍值得提，状态改「已落地（服务侧）+ 部分跟进」。</li><li><strong>IDE 侧</strong>：阻塞版服务与轮询饿死问题随单进程壳迁移一并拆除。</li></ul>
+<h3>L-4【P1】串口模块</h3>
+<ul><li><strong>场景</strong>：砾串口监视器（115200 8N1 收发、时间戳日志）、板卡 COM 口探测、串口烧录类板卡（远期）。</li><li><strong>现状</strong>：标准库 53 模块无串口（<code>--dump-stdlib</code> 核对）。砾仓库 capture-serial.ps1 仅录制、非交互。</li><li><strong>期望 API 草案</strong>：</li></ul>
+<pre><code class="python">  导入 串口
+  串口.列出()                          # [{口:&quot;COM3&quot;, 描述:&quot;CH340&quot;, …}]
+  令 s = 串口.打开(&quot;COM3&quot;, 波特率=115200, 数据位=8, 停止位=1, 校验=&quot;无&quot;)
+  s.写文本(&quot;…&quot;) / s.写字节(…)
+  s.读行(超时=…) / s.读可用()
+  s.关闭()</code></pre>
+<ul><li><strong>现用变通</strong>：PowerShell <code>System.IO.Ports.SerialPort</code> 助手（读行写文件，基石轮询；发送走一次性 PS 调用）。Windows 专属，跨平台要另想办法。</li><li><strong>备注</strong>：若 L-1 落地，串口可先以「助手进程 + 进程句柄」形态过渡，原生模块仍值得做（探测/热插拔/跨平台）。</li><li><strong>状态</strong>：<strong>已落地 + IDE已迁移</strong>（0.3.7 M232：<code>串口.列出/打开</code> + 句柄方法 写文本/写字节/读行(超时)/读可用/关闭，Windows 裸 Win32 零依赖，三硬事实写进模块头——一次打开独占/COM10 前缀/COMMTIMEOUTS 三条一起设）。磐石 IDE 已原生化：<code>serial.*</code> RPC 全部改原生句柄，helpers/串口助手.ps1 删除。</li></ul>
+<h3>L-5【P1】HTTP 客户端流式 / SSE</h3>
+<ul><li><strong>场景</strong>：AI 助手流式输出（LLM chat completions 的 SSE 流）；大文件下载进度。</li><li><strong>现状</strong>：<code>网络</code> 模块整段返回（获取/提交JSON/获取详情/下载），默认 10s 超时；无流式读、无 SSE 解析。AI 长回答只能整段等。</li><li><strong>期望</strong>：<code>网络.提交JSON(…, 流式=真)</code> 返回可迭代句柄，或 <code>网络.SSE(url, 处理函数)</code> 按事件回调；下载带进度回调。</li><li><strong>现用变通</strong>：v0 非流式 + 加载态；超时按模型调大。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M219 <code>网络.获取流(网址, 超时, 请求头)</code> → 流句柄（读行/读块/结束/状态/响应头/关闭，超时给空不抛错、非 2xx 不抛错、流式强制不压缩）+ <code>网络.SSE(网址, 处理函数, 超时, 请求头)</code> 按事件回调）。本机实测 <code>verify036/v4b_流SSE客户端.jsh</code> 全过：逐行真流式（首末行间隔 0.93s）、SSE 三条事件逐条回调、响应头键统一小写。M4 AI 助手可直接上流式。</li></ul>
+<h3>L-6【P1】文件监视事件</h3>
+<ul><li><strong>场景</strong>：外部工具改动文件（git/格式化器/生成器）即时刷新文件树与编辑器；砾构建产物监听。</li><li><strong>现状</strong>：无 watch API；<code>路径.修改时间</code> 可轮询。</li><li><strong>期望</strong>：<code>路径.监视(目录, 处理函数)</code> 或 <code>文件.当改动(…)</code>（宿主侧 notify crate 现成）。</li><li><strong>现用变通</strong>：页面定时触发 RPC，宿主递归列出 + mtime 差量（大目录有成本，需封顶，学 LSP 工作区索引 400 文件封顶的克制）。</li><li><strong>状态</strong>：<strong>已落地 + IDE已迁移</strong>（0.3.7 M233：<code>路径.监视(目录, 回调, {递归})</code> + <code>路径.等事件(表, 超时)</code> + <code>路径.停止监视(表)</code>，三平台原生 API，回调只在解释器线程执行——<code>等事件(表, 0)</code> 塞进 <code>窗口.常驻</code> 每拍是官方推荐用法）。磐石 IDE 已接入：工作区递归监视 → 树脏标记 → 一拍统一推「树已变」。</li></ul>
+<h3>L-7【P2】用户 FFI / 原生动态库调用</h3>
+<ul><li><strong>场景</strong>：ST-Link API 直调（绕 CLI 提速）、串口 Win32 原生、性能热点下沉、系统级集成（DPAPI 密钥存储、设备管理 API）。</li><li><strong>现状</strong>：无用户可调 C/Rust 动态库接口；<code>导入…从 python</code> 仅退役 Python 宿主可用；docs/embed.md 是反向（把基石嵌入 C 宿主）。</li><li><strong>期望</strong>：受控 FFI（声明签名→调 DLL/so），或「宿主能力插件」机制（Rust 侧注册新模块函数，语言侧无感）。后者更符合基石零依赖哲学，提请权衡。</li><li><strong>现用变通</strong>：一律走 CLI/PowerShell 包装。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.7 M236：外部调用动态库——主路径逃生口；IDE 暂无使用场景，留观）</li></ul>
+<h3>L-8【P2】动态加载 / 插件求值</h3>
+<ul><li><strong>场景</strong>：IDE 插件体系（第三方扩展板卡/语言/主题）。</li><li><strong>现状</strong>：无 eval/动态执行内建；包改后须重编译（README L125）；包管理是编译期展开 + jishi.lock。</li><li><strong>期望</strong>：运行时加载包模块（沙箱内），或插件以子进程形态（依赖 L-1）+ RPC 协议——后者可能更符合现有安全模型（D103 沙箱）。</li><li><strong>现用变通</strong>：插件=预装包，改插件要重启 IDE。</li><li><strong>状态</strong>：待提</li></ul>
+<h3>L-9【P2】窗口事件载荷 JSON 化</h3>
+<ul><li><strong>场景</strong>：菜单/拖放事件带结构化数据（多文件拖放、菜单携带上下文）。</li><li><strong>现状</strong>：<code>窗口.当</code> 四类事件只带一个文本参数（M175）。</li><li><strong>期望</strong>：载荷为 JSON 文本或字典；拖放支持多文件列表。</li><li><strong>现用变通</strong>：文本参数自行约定分隔/JSON 字符串。</li><li><strong>状态</strong>：<strong>已落地（结构化事件）</strong>（0.3.6 M218 拖放载荷改 JSON <code>{&quot;路径们&quot;: [...]}</code>；M219 起构造响应头支持对列表）。<strong>菜单/托盘/再次启动保持单值动作名</strong>（官方取舍 D123：单值载荷硬套 JSON 会变成带引号的 <code>&quot;打开&quot;</code>）。<code>调用</code> 事件载荷恒为 JSON。IDE 按此口径分发。</li></ul>
+<h3>L-10【P0】窗口消息泵与阻塞服务互斥（单进程壳撞墙）</h3>
+<ul><li><strong>场景</strong>：IDE 单进程内 <code>窗口.打开</code> + <code>HTTP服务端.启动</code>：阻塞 accept 循环<strong>饿死 WebView 消息泵</strong>，窗口 Responding=False、永不渲染、页面零请求（M0 0-2 实测，对照 <code>窗口.打开</code>+<code>时间.睡眠</code> 正常渲染）。</li><li><strong>现状</strong>：宿主主线程被服务循环占用时不泵窗口消息；D104/D110 只解决了 wasm 侧执行模型，宿主侧「阻塞内建 vs 窗口泵」无共存机制。</li><li><strong>期望</strong>：① <code>HTTP服务端.启动(…, 非阻塞=真)</code> 返回句柄、宿主继续跑自己的循环（与 L-3 合流）；或 ② 阻塞内建期间宿主自动泵窗口消息（服务循环内嵌消息泵）；或 ③ 官方文档明确「双进程壳」为推荐模式并提供进程间窗口控制通道（现窗口句柄不能跨进程，设标题/进度/菜单只能窗口进程自己做）。</li><li><strong>现用变通（已验证）</strong>：双进程——服务进程跑 HTTP+全部逻辑；窗口进程只 <code>窗口.打开(服务=URL)</code> + <code>窗口.等</code> 阻塞泵。<strong>M1 补充实测</strong>：<code>窗口.在运行+时间.睡眠</code> 轮询循环<strong>不泵消息</strong>（白窗）；页面 <code>window.close()</code> 被 WebView2 忽略（仅脚本开的窗可关）⇒ 退出走 PS SetForegroundWindow+SendKeys Alt+F4；标题走 document.title（wry 自动同步）；任务栏进度跨进程不可达（M1 暂缺）。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M221 <code>窗口.常驻(每拍, 间隔=50)</code>：事件循环内按拍回调用户函数——典型 <code>服.处理一轮()</code>；tao 循环不能退出重启，M218 如实记的缺口由 M221 收口。回调报错不带走循环；窗口全关循环才返回）。本机实测 <code>verify036/v1_单进程壳.jsh</code> 全过：<strong>单进程</strong>窗口渲染 + RPC + 推送 + 拍内写证据 + <code>窗口.关闭(号)</code> 干净退出。</li><li><strong>IDE 侧</strong>：双进程壳（启动.jsh/服务.jsh 分体）、WMI 起服务、ready 轮询、PS 关窗助手（Alt+F4 SendKeys）、控制文件轮询<strong>全部拆除</strong>，改单进程壳；<code>窗口.进度</code>（任务栏进度）、<code>询问关闭</code>（未保存确认）、<code>读几何</code>（几何记忆回宿主）顺势启用。</li></ul>
+<h3>L-11【P1】执行详细 argv 参数列表形态与输出编码选项</h3>
+<ul><li><strong>场景</strong>：IDE 包装数百种 CLI（micc/arm-gcc/STM32_Programmer_CLI/PS），命令串包裹策略在 Windows 上破坏嵌套引号（O-1 矩阵）。</li><li><strong>期望</strong>：<code>系统.执行详细(命令, 参数列表, 超时=…)</code> argv 形态绕开 shell 引号；可选 <code>输出编码=&quot;utf-8&quot;|&quot;gbk&quot;|&quot;自动&quot;</code> 处理 Windows 控制台代码页输出。</li><li><strong>现用变通</strong>：直接 exe 单串（无嵌套引号）+ PS -EncodedCommand/-File 配方（O-1/O-2）。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M219：<code>执行详细([&quot;exe&quot;, &quot;参数&quot;, …])</code> <strong>列表形态即 argv</strong>、不经 shell——官方取舍 D124：第二位已是 <code>超时</code> 有存量调用，不加插位参数，列表形态即 argv；<code>输出编码=&quot;自动&quot;/&quot;utf-8&quot;/&quot;gbk&quot;</code>，自动=先试 UTF-8 再看本机代码页 936（只认 GBK，其余语言 Windows 显式给 gbk））。本机实测 <code>verify036/v3_argv编码语法.jsh</code> 全过（空格/引号/中文参数逐字原样 + gbk/自动/utf-8 三种解码）。</li><li><strong>IDE 侧</strong>：数百种 CLI 包装改 argv 列表形态；PS 包装规范（BOM/-EncodedCommand）保留但使用面大幅收窄。</li></ul>
+<h3>L-12【P1】HTTP服务端字节正文支持</h3>
+<ul><li><strong>场景</strong>：IDE 伺服二进制资产（字体/图片/wasm/板卡引脚图）。</li><li><strong>现状</strong>：<code>构造响应</code>/处理函数返回字典的 <code>正文</code> <strong>只接受文本</strong>，传字节报「正文要是文本，得到了字节」（M1 实测，400）。Monaco 0.57 min/vs 恰为纯文本资产故 M1 未阻塞。</li><li><strong>期望</strong>：正文接受字节（按内容类型原样发）；或 <code>构造响应(…, 字节=…)</code> 旁路。</li><li><strong>现用变通</strong>：data-URI 内嵌（base64 编码模块现成）；或文本资产优先选型。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M219：<code>构造响应</code> 正文收字节 ⇒ 返回值也是字节、Content-Length 按字节算；头支持<strong>对列表</strong>——同名可重复、顺序即写入序，两个 Set-Cookie 塞得下；处理函数返回字节＝整个响应）。本机实测 <code>verify036/v4a_字节正文服务.jsh</code> 全过（17 字节含 0x00/0xFF 经真网络往返逐字节一致 + 重复 Set-Cookie 头）。</li></ul>
+<h3>L-13【P0·M2 前置】进程模块字节级读（LSP/DAP 分帧驱动）</h3>
+<ul><li><strong>场景</strong>：<code>jishi lsp</code> / <code>jishi dap</code> 都用标准 Content-Length 分帧（<code>Content-Length: N\r\n\r\n{JSON}</code>，<strong>正文不带换行</strong>）。IDE 语言服务客户端要按帧收报文——这正是 L-1 落地后 M2 的主路径。</li><li><strong>现状</strong>：0.3.6 <code>进程</code> 模块只有按行的 <code>读行/读错误行</code>（无字节级读）。实测（2026-11-22）：向 <code>jishi lsp</code> 发 initialize 后，<code>读行</code> 只能收到头两行 <code>Content-Length: 780</code>、空行，<strong>正文行永远等不到</strong>（正文无换行结尾，读行线程按 <code>\n</code> 分帧不吐尾巴）。两条路都堵：字节级读没有；行模式官方 lsp/dap 也没有。</li><li><strong>期望</strong>（二选一）：</li><ul><li><code>进程.读块(句柄, 最多字节, 超时=…)</code> 字节级读（读到的立刻给，超时给空）——通用，还能接别的分帧协议（NDJSON 之外的二进制协议、串口过渡等）；</li><li><code>jishi lsp/dap</code> 提供 <code>--行分帧</code> 模式（一行一条 JSON，服务端把分帧剥掉）——改动更小但只救这两个服务器。</li></ul><li><strong>现用变通（已退役）</strong>：~~helpers/lsp行桥.js~~ 已删除（0.3.7 落地后拆除）。</li><li><strong>拆除条件</strong>：~~任一方案落地后直连~~ <strong>已兑现</strong>。</li><li><strong>状态</strong>：<strong>已落地 + IDE已迁移</strong>（0.3.7 M230：<code>进程.读块(句柄, 最多, 超时)</code> + <code>进程.读可用(句柄)</code>，M230 判据含「直连 LSP 收到完整帧」）。磐石 IDE 已直连（<code>主程序.jsh</code> 的 发帧/喂帧/收帧 分帧三件套供 LSP/DAP 共用），行桥删除。</li><li><strong>⚠️ 迁移中实测发现 O-12</strong>：<code>读块</code> 的小数超时被截断成 0 = 死等到 EOF——规避与复现见 O-12。</li></ul>
+<hr>
+<h2>二、观察项（不一定是语言 bug，先钉行为再定性）</h2>
+<h3>O-1 Windows 命令行引号与编码行为 —— 已验证（缺陷部分升 L-11）</h3>
+<ul><li><strong>现象</strong>：<code>系统.执行详细(&quot;cmd /c echo hello&quot;)</code> 输出 <code>hello&quot;\r\n</code>（多尾引号）；中文参数输出 GBK 乱码；转义引号反斜杠原样保留。</li><li><strong>矩阵实测</strong>（2026-11-17，M0 0-4，<code>m0/验收/引号矩阵.jsh</code>）：直接 exe 形态<strong>干净</strong>（UTF-8、无杂字符）；<code>cmd /c</code> 三坑（尾引号/GBK/反斜杠）；<code>powershell -Command</code> 嵌套引号被宿主包裹破坏→<strong>命令被回显为字符串不执行</strong>；<code>-EncodedCommand</code>（base64 UTF-16LE，载荷内嵌 UTF8 设置+ProgressPreference 静音）<strong>干净</strong>。</li><li><strong>定性</strong>：尾引号与嵌套引号破坏源于宿主对命令串的包裹策略（Windows CreateProcess 引号规则），属语言可改进点 ⇒ <strong>L-11</strong>；GBK 输出是 Windows 控制台代码页行为，语言可选改进（输出转码）但非必须。</li><li><strong>IDE 规范（已入工程约定）</strong>：直接 exe 优先；PS 走 -EncodedCommand 或 -File；禁 cmd /c 与裸 -Command 嵌套引号。</li><li><strong>状态</strong>：已验证，规范入库；<strong>L-11 已落地</strong>（0.3.6 M219 argv 列表形态 + 输出编码，见 L-11 条）——CLI 包装全面改 argv 列表形态后本条的三坑自然绕开，PS 包装规范仅对必须走 PS 的场景保留。</li></ul>
+<h3>O-2 PowerShell 5.1 包装三坑（上游已知编码坑 + 两条新实证）—— 已验证，配方入库</h3>
+<ul><li><strong>坑1 管道 GBK</strong>：PS 5.1 按 GBK 解码基石输出的 UTF-8 → 乱码。上游已定性（路线图 B3：语言输出干净 UTF-8）。<strong>新实证</strong>：qwen code 的 PS 工具传<strong>内联中文命令/flag</strong> 同样乱码化（<code>--统计</code> 失效、node -e 中文过滤串变 mojibake），改走 UTF-8 脚本文件/bash 直传即愈。</li><li><strong>坑2 无 BOM 脚本按 GBK 读</strong>：PS 5.1 读无 BOM 的 UTF-8 .ps1 按 ANSI/GBK ⇒ 脚本内中文路径乱码、Start-Process 重定向<strong>静默失败</strong>（对照实验：加 BOM 即愈，M0 0-7②）。</li><li><strong>坑3 重定向编码与句柄继承</strong>：Start-Process 重定向文件为 <strong>GBK</strong>；经 jishi 调用时孙进程继承 jishi 的 stdout 管道句柄 ⇒ <code>执行详细</code> 等孙进程退出（8.4s）。<strong>WMI Win32_Process.Create 完全分离</strong>后起耗时 0.71s。</li><li><strong>IDE 配方（已验证入库）</strong>：① 所有 .ps1 带 BOM 或纯 ASCII 源码（路径运行时由 $PSScriptRoot 算）；② PS 调用走 -EncodedCommand（载荷内 <code>[Console]::OutputEncoding=UTF8</code> + <code>$ProgressPreference=&#x27;SilentlyContinue&#x27;</code>）或 -File；③ 异步分离用 Win32_Process.Create；④ 轮询输出文件做编码感知匹配（GBK/UTF-16 用十六进制匹配 ASCII 标记）。</li><li><strong>状态</strong>：已验证，配方入工程约定与 helpers 模板</li></ul>
+<h3>O-3 HTTP服务端并发行为未实测</h3>
+<ul><li><strong>现象</strong>：规格说「一问一答就关」，但浏览器会并发发多个 fetch（Monaco 加载资源 + RPC + 轮询）。服务端是串行 accept 还是并行处理？慢请求（构建）会不会饿死轮询？</li><li><strong>行动</strong>：M0 0-3/0-5 实测：<strong>串行 accept 实锤</strong>（两慢请求 4018ms≈2+2），慢请求期间 /events 轮询被饿死（单次 ~1900ms，正常 ~4ms）；处理函数不可重入（自调死锁→500）。<strong>L-3 优先级升 P0</strong>。</li><li><strong>状态</strong>：已验证成立；L-3 升 P0；缓解配方见 M0 报告 0-7②（WMI 分离+轮询）。<strong>0.3.6 后缓解升级</strong>：<code>启动非阻塞</code>（L-3 已落地）+ 常驻拍驱动，慢 RPC 只冻住当拍、宿主循环与窗口泵不再被服务独占；处理函数仍同步（长活建议 <code>进程.启动</code> 异步化，见迁移记录）。</li></ul>
+<h3>O-4 执行详细的超时与长命令</h3>
+<ul><li><strong>现象</strong>：调研称有超时参数，签名未实测；构建/下载可能分钟级。</li><li><strong>行动</strong>：M0 0-1 已钉死：<code>执行详细(命令, 超时=10.0)</code>，超时<strong>抛 E2000 并杀子进程</strong>（非返回错误字典），<strong>无取消 API</strong>；网络超时墙钟≈超时值+2s（10→12.0、2→4.0 稳定）。长命令显式传大超时 + 尝试/捕获 兜底；异步走 WMI 配方。</li><li><strong>状态</strong>：已关闭（签名与语义入库，M0 报告附表 A/D）</li></ul>
+<h3>O-6 GitHub 下载间歇超时（网络/平台，非语言问题）</h3>
+<ul><li><strong>现象</strong>：<code>网络.下载</code> 同 URL（砾 release langcard.md）早前两次成功（60,774 字节），后续 60s 超时抛 E2000；curl 同 URL 有时成功有时慢。</li><li><strong>定性</strong>：网络链路波动（GitHub 直连），非语言缺陷；但暴露下载器设计需求。</li><li><strong>IDE 对策</strong>：M3 下载器重试退避（指数退避 ≤3 次）+ 镜像候选 + 断点续传评估；sha256 不符或超时均给可操作中文提示。</li><li><strong>状态</strong>：已知，对策入 M3 设计</li></ul>
+<h3>O-7 <code>--ai-card --统计</code> 未按文档生效（小缺陷）</h3>
+<ul><li><strong>现象</strong>：规格 §7.19 写 <code>--ai-card --统计</code>「只看各种形态多大（字符数），不打印卡」；实测（bash 直传 UTF-8 参数）仍输出全量卡（68,856 字节，与全量相同）。</li><li><strong>期望</strong>：统计模式只输出尺寸表；或文档改正。</li><li><strong>现用变通</strong>：字节实测 + <code>--ai-card &lt;模块&gt;</code> 分片（文本模块 10,904 字节实测）。</li><li><strong>状态</strong>：待提（附最小复现命令）</li></ul>
+<h3>O-8 无裸重抛（小缺口）</h3>
+<ul><li><strong>现象</strong>：<code>捕获 异常 为 e:</code> 块内裸 <code>抛出</code> 报 E0201「抛出后面要写一个值」；重抛须 <code>抛出 运行期错误(e.消息)</code>（丢原异常类型/链）。</li><li><strong>期望</strong>：裸 <code>抛出</code> = 重抛当前异常（保留类型与链）。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M220：捕获块内裸 <code>抛出</code> 重抛当前异常，类型/消息/起因链都保住；捕获之外裸抛是运行期错误并给指路提示）。本机实测 <code>verify036/v3_argv编码语法.jsh</code>：重抛后消息与类型（值错误）全保住。</li></ul>
+<h3>O-9 窗口几何 API 类型不一致（小缺口）</h3>
+<ul><li><strong>现象</strong>：<code>窗口.读几何</code> 返回浮点宽/高；<code>窗口.打开</code> 的宽/高键<strong>只收整数</strong>（传浮点报 E2005）。配置回读再开窗需手动 <code>整数()</code>。</li><li><strong>期望</strong>：打开接受浮点（内部取整）或读几何返回整数，二选一对齐。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M220③：<code>窗口.打开</code> 宽/高收小数，内部四舍五入——比例换算出的浮点不再甩类型错误）。V1 验证里 宽 900.5 / 高 600.5 直接过。</li></ul>
+<h3>O-12【0.3.7 实测 bug】<code>进程.读块</code> 的小数超时被截断成「死等到 EOF」</h3>
+<ul><li><strong>现象</strong>（2026-11-28，磐石 IDE LSP 直连迁移撞到）：<code>进程.读块(句柄, 65536, 0.05)</code> 在管道<strong>无数据且子进程存活</strong>时<strong>死等到 EOF</strong>（实测：子进程睡 30 秒，读块耗时 30.26 秒才返回空字节）——0.05 被截断成 0 后按「无限等」处理。整数超时（如 1）行为正常。</li><li><strong>影响</strong>：LSP/DAP 每拍轮询需要<strong>非阻塞短超时读</strong>——被这个 bug 卡死后 VM 整体冻结（心跳停止、HTTP 服务不响应）。</li><li><strong>复现</strong>：起一个 <code>Start-Sleep -Seconds 30</code> 的子进程，<code>进程.读块(句柄, 65536, 0.05)</code> → 耗时 ≈ 30 秒。</li><li><strong>现用规避（已验证）</strong>：<code>进程.读可用(句柄)</code> 门控（微秒级返回）——大于 0 才调读块（超时给整数 1），无数据不调。磐石 IDE 的 喂帧 已按此改。</li><li><strong>期望</strong>：读块的超时按小数秒处理（或文档明确「只收整数」+ 小数报错），0 不得等于无限等。</li><li><strong>状态</strong>：待提（附最小复现）</li></ul>
+<h3>O-11 <code>路径.连接/绝对路径</code> 对 <code>..</code> 段的规范化塌陷层级（新发现）</h3>
+<ul><li><strong>现象</strong>（2026-11-22，M3 构建编排撞到）：<code>路径.连接(&quot;D:/a/b/c&quot;, &quot;../../x/y&quot;)</code> 得到 <code>D:\a\b\c\..\..\x\y</code>；<code>路径.绝对路径()</code> 规范化时<strong>只上跳一级</strong>（<code>D:\a\b\c\..\..\x</code> 折成 <code>D:\a\b\x</code> 而非 <code>D:\a\x</code>——两级 <code>..</code> 被当一级处理），<code>存在()</code> 对含 <code>..</code> 的拼接路径也返回假。</li><li><strong>复现</strong>：工作区 <code>examples/基石样例</code> 下连接 <code>../../基石·微（砾）/build/stm32/jishim.bin</code> → <code>绝对路径</code> 得到 <code>D:\code\磐石 IDE\基石·微（砾）\...</code>（少了一级）。</li><li><strong>现用变通</strong>：跨仓库引用改用 <code>路径.父目录(根)</code> 显式上跳拼绝对路径，不用 <code>..</code> 段。</li><li><strong>期望</strong>：连接/绝对路径对 <code>..</code> 段做正确的逐段归一化（或至少两者语义一致）。</li><li><strong>状态</strong>：待提（附最小复现）</li></ul>
+<h3>O-10 <code>全局</code> 声明官方已排期（跟踪项）</h3>
+<ul><li><strong>现象</strong>：基石无 global 声明，函数内重绑定顶层名会局部化；M1 服务进程用字典 subscript 突变绕开。</li><li><strong>官方计划</strong>：0.3.5 M210（原 M204 可选特性 A2 <code>全局</code> 声明 / A3 关键字软前缀）。</li><li><strong>行动</strong>：落地后服务/启动进程状态写法可简化；本条跟踪不另提期望。</li><li><strong>状态</strong>：<strong>已落地</strong>（0.3.6 M210 <code>全局 甲, 乙</code> 第 37 个关键字；另有 <code>内建.X</code> 逃生口、包内依赖展开）。本机实测 <code>verify036/v3_argv编码语法.jsh</code>：声明后改顶层、不声明仍是局部（语义未变）。⚠️ 注意 0.3.6 新增 E0301：函数内「读外层再赋值」静态报错（赋值前不能读），比 0.3.4 更严——老代码里有这种形状要改成 <code>全局</code> 声明。</li></ul>
+<hr>
+<h2>三、砾语言侧记录（供砾升级参考）</h2>
+<h3>G-1【最高】多板支持</h3>
+<ul><li><strong>现状</strong>：仅 STM32F103C8T6；firmware/ 只有 stm32f103/。</li><li><strong>影响</strong>：IDE「选板一键」目前只有一块板可选，是产品最大短板。</li><li><strong>期望</strong>：上游按优先级扩板（建议：STM32F407/F411（同 SWD 链路，IDE 侧几乎零改动）→ ESP32（串口烧录，受众大）→ 国产 RISC-V（CH32V 等，与现有工具链差异大））。每落一块，IDE 加板卡 JSON 即可接入（注册表已按此设计）。</li><li><strong>状态</strong>：待提（属上游固件工程，非 IDE 能代劳）</li></ul>
+<h3>G-2 README 滞后于 HEAD</h3>
+<ul><li><strong>现象</strong>：SPI/I2C/PWM/中断直调已实现并上板验证（2026-11-14），README 部分章节未同步。</li><li><strong>影响</strong>：IDE 文档/示例/AI 卡若以 README 为源会漏能力。</li><li><strong>对策</strong>：IDE 一律以 release langcard.md + spec/langcard.json + native_spec.rs 为事实源；建议上游发版时同步 README。</li><li><strong>状态</strong>：已识别，IDE 侧已规避</li></ul>
+<h3>G-3 资源与语义边界（IDE 要在 UI 里明示的）</h3>
+<ul><li>RAM 余量仅约 3KB（64KB Flash/20KB RAM，VM+运行时占大头）⇒ IDE 构建报告应显示 Flash/RAM 占用与余量预警。</li><li>毫秒计数 65.5s 回绕 ⇒ 示例与 AI 卡要教 <code>时间差</code> 惯用法，IDE 诊断可加静态提醒（远期）。</li><li>ADC 单次阻塞、线性度未测 ⇒ 示例标注「阻塞读」，不假装 DMA。</li><li>类型标注默认不检查 ⇒ <strong>micc 有 <code>--strict-type</code> 开关（M0 实测发现）</strong>，IDE 构建默认开启；设置里明示开关状态。</li><li>标准库未按导入裁剪 Flash ⇒ 构建报告提示「全量库占用」，等上游裁剪。</li><li>循环引用泄漏 E017、ISR 禁字节码/分配/阻塞 ⇒ 进 AI 系统提示词与诊断映射表。</li><li><strong>状态</strong>：已识别，M3 构建报告与示例设计吸收</li></ul>
+<h3>G-4 主机 gcc 手动安装步骤</h3>
+<ul><li><strong>现状</strong>：docs/工具链.md 要求手动装 MinGW gcc 16.1.0（MSYS2/winlibs）。</li><li><strong>期望</strong>：上游提供 fetch-host-gcc 脚本（对照 fetch-toolchain.ps1 的锁版本+sha256 模式），或直接发绿色包。</li><li><strong>IDE 对策</strong>：不等上游，IDE 自己实现 winlibs zip 自动装（M3），URL/哈希进板卡注册表。</li><li><strong>状态</strong>：IDE 侧自行解决，建议上游收编</li></ul>
+<h3>G-5 串口驱动下载不在仓库范围</h3>
+<ul><li><strong>现状</strong>：README 假定 CH340 已装；仓库不含驱动下载。</li><li><strong>IDE 对策</strong>：驱动安装器自补（wch.cn CH341SER、silabs CP210x、ST-Link 随 CubeProgrammer），M3 实测每条下载链路与静默参数。</li><li><strong>状态</strong>：IDE 侧自行解决</li></ul>
+<h3>G-6 固件/运行时的发行方式</h3>
+<ul><li><strong>现状</strong>：<code>micc install</code> 是包管理（装砾包），<strong>不是固件布置</strong>（M0 实测纠正）；release 资产只有 micc/jmrun/langcard/jishim.hex/vsix；固件与运行时源码在仓库 <code>runtime/</code>+<code>firmware/</code>，或约 2GB 离线绿色包。</li><li><strong>影响</strong>：IDE 一键环境需额外取仓库 tag zip（或上游 SDK 包）；jishim.hex 是否含完整 VM+运行时待 M3 核实（若含，可作免编译演示固件）。</li><li><strong>期望</strong>：上游发「固件 SDK」release 资产（runtime+firmware+启动文件+链接脚本，几 MB 级），对照 arm-gcc 的锁版本+sha256 模式。</li><li><strong>IDE 对策</strong>：M3 先按仓库 tag zip 取 runtime/firmware，哈希锁版本；上游 SDK 落地后切换。</li><li><strong>状态</strong>：待提（IDE 侧有变通）</li></ul>
+<hr>
+<h2>四、已具备能力清单（避免重复提期望）</h2>
+<p>调研核实<strong>已有</strong>、IDE 直接用的（2026-11-17，jishi 0.3.4 本机 dump + 规格核对； <strong>2026-11-22 按 0.3.6 复核</strong>：标准库 <strong>52 模块 / 601 函数</strong>，新增 <code>进程</code>、<code>通知</code>、<code>数据库</code>、<code>浏览器</code>、 图形/声音/精灵/瓦片/地图/存档/场景/操控/粒子/物理（游戏）、统计/向量/矩阵/容器/迭代/对比/表格、 Word/PDF/Excel/日期；窗口 37 函数（+显示/隐藏/可见/读标题/关闭到托盘/最小化到托盘/常驻/最近文件/徽标/拖动/设主题/调用页面）； 网络 +获取流/SSE/获取JSON；HTTP服务端 +启动非阻塞；系统.执行详细 +argv 列表形态/输出编码；<code>全局</code>/<code>内建.X</code>/<code>环境()</code>）：</p>
+<ul><li>窗口 25 函数（打开/关闭/等/在运行/设标题/设菜单/设右键菜单/设托盘/关托盘/单实例/选文件/存文件/提示/进度/当/最大化/最小化/居中/设置顶/设全屏/设图标/设大小/设位置/读几何/全部关闭）</li><li>HTTP服务端（启动/构造响应/解析请求/空闲端口；处理函数错→500 服务不崩；端口 0 自动分配）+ HTTP路由</li><li>网络 TLS 客户端（获取/提交/提交JSON/获取详情/下载，默认 10s 超时，可带请求头）</li><li>系统（执行/执行详细/并行执行/打开/环境变量/设环境变量/参数/CPU核数/主机名/系统名/系统版本/机器架构/当前目录/改目录/退出码）</li><li>文件（原子写/字节/行/追加/复制目录）+ 路径（递归列出/按模式找/修改时间/临时目录）+ 文件句柄方法（读/写/定位/刷新/关闭）</li><li>加密（sha256/文件摘要/HMAC/口令摘要 PBKDF2/安全随机字节）、压缩（zip 打包/解压/列出内容、gz）、编码（GBK/base64/url/十六进制/字节文本）</li><li>json、正则、配置（JSON/键值）、日志、参数（CLI 解析）、时间（睡眠/计时/高精度）、标识（UUID）、剪贴板</li><li>测试框架（用例/每例前后/相等/抛出/跳过/汇总）、并发（批量读/并行取/批量摘要）</li><li>打包（安装包/清单/校验/生成）+ 自研安装器（M200）、升级（M110）、包管理（安装/发布/索引/检查，jishi.lock，基石版本三路校验 M201）</li><li>LSP（增量同步/诊断/补全/悬停/跳转/符号/格式化/重命名(模块级)/快速修复/签名/语义高亮）、DAP（断点/单步/变量/调用栈/求值，三执行器一致）、MCP 服务器</li><li>AI 语言卡（--ai-card 全量/按模块/按任务分片、--lang-spec JSON、--统计）</li><li>站点（静态站生成）、html 页面构件、Word/PDF/Excel/表格（文档导出远期可用）</li><li>自举先例：tools/自测.jsh、M200 安装器</li></ul>
+<p><strong>官方已排期、不必重复提</strong>：0.4.0 性能（IC+JIT 函数调用）、桌面深化（通知/文件关联/多窗口/任务栏跳转）、3D/WebGL（更后）。</p>
+<hr>
+<h2>五、维护约定</h2>
+<ul><li>IDE 开发中每撞一个缺口：<strong>当天</strong>新增条目（编号续接），附最小复现/实测证据，标 <code>待提</code>。</li><li>向用户正式提出后标 <code>已提</code>；用户排期后标 <code>已排期</code>（附版本号）；落地后标 <code>已落地</code>；IDE 拆除变通改原生后标 <code>IDE已迁移</code>。</li><li>观察项（O-x）验证后：属语言问题的升为 L-x 正式条目；属平台/文档问题的写明对策后关闭。</li><li>本文件是磐石 IDE 对上游的<strong>唯一输出口</strong>，不另散落在代码注释里。</li></ul>
+<hr>
+<h2>0.3.7 复核结论（2026-11-23 · 基石 0.3.7 开发中）</h2>
+<blockquote>原文与 verify036 的记录<strong>不改</strong>，结论追加在这里。 依据：基石 <code>CHANGELOG.md</code> 0.3.6 / 0.3.7 M228 段、<code>docs/路线图-0.3.x.md</code> §十六、<code>docs/设计决策.md</code> D130。</blockquote>
+<table><thead><tr><th>条目</th><th>0.3.7 结论</th><th>说明</th></tr></thead><tbody><tr><td><strong>L-1 长驻子进程 + 交互管道</strong></td><td>✅ 0.3.6 M217</td><td><code>进程</code> 11 函数（启动/写行/读行/读错误行/在运行/终止/等待/退出码/进程号/存在），句柄可跨调用</td></tr><tr><td><strong>L-3 HTTP 非阻塞服务</strong></td><td>✅ 0.3.6 M218</td><td><code>启动非阻塞</code> → 服务句柄 + <code>处理一轮</code>（不开线程）</td></tr><tr><td><strong>L-5 流式 / SSE</strong></td><td>✅ 0.3.6 M219</td><td><code>网络.获取流</code>（读行/读块/结束/状态/响应头/关闭）+ <code>网络.SSE</code></td></tr><tr><td><strong>L-11 argv 列表 + 输出编码</strong></td><td>✅ 0.3.6 M219</td><td><code>系统.执行详细([…], 输出编码)</code>，列表即 argv</td></tr><tr><td><strong>L-12 字节正文</strong></td><td>✅ 0.3.6 M219</td><td><code>构造响应</code> 收字节正文；头收对列表（多 Set-Cookie）</td></tr><tr><td><strong>L-13 进程字节级读</strong></td><td>🔧 排期 <strong>M230</strong>（0.3.7 内）</td><td><code>进程.读块(句柄, 最多, 超时)</code> + <code>读可用</code>；之后 LSP/DAP 可以直连、<code>lsp行桥.js</code> 可删</td></tr><tr><td><strong>L-2 页面↔宿主双向</strong></td><td>🔧 <strong>M229</strong>（窗口侧）</td><td><code>窗口.送宿主</code> + <code>窗口.当(&quot;页面消息&quot;)</code>；页面已有的 <code>窗口.调用页面</code> 反向通道不变</td></tr><tr><td><strong>L-4 串口</strong></td><td>🔧 排期 <strong>M232</strong></td><td>Windows 先上（<code>CreateFile</code>/<code>SetCommState</code>），Linux/mac 走 termios</td></tr><tr><td><strong>L-6 文件监视</strong></td><td>🔧 排期 <strong>M233</strong></td><td>三平台各一套（<code>ReadDirectoryChangesW</code> / <code>inotify</code> / <code>FSEvents</code>），零第三方依赖</td></tr><tr><td><strong>L-7 用户 FFI</strong></td><td>✅ <strong>改判为做</strong>（M236）</td><td>⚠️ 0.3.6 时我用「等于把沙箱拆了」拒过 —— <strong>那是错的</strong>（沙箱只限制 <code>--sandbox</code> / wasm / playground，主路径本来就能执行命令、读写文件、连网）。正确问法是「主路径该不该有」，答案是该有</td></tr><tr><td><strong>L-8 动态加载 / 插件求值</strong></td><td>🟡 <strong>做「包加载」，不做任意 eval</strong>（M237）</td><td><code>包.加载(&quot;名字&quot;)</code> 返回门面（与编译期导入同语义）。<strong>不做任意源码 eval</strong>：理由不是沙箱，而是它会让「卡里写的」和「真跑的」脱钩（与「便于模型调用」冲突）</td></tr><tr><td><strong>L-9 窗口事件载荷 JSON 化</strong></td><td>🔧 并入 <strong>M229</strong>（结构化事件）</td><td><code>绑定(…, 带事件信息=真)</code> 给类型/键/修饰键</td></tr><tr><td><strong>L-10 窗口消息泵与阻塞服务互斥</strong></td><td>✅ 0.3.6 M218/M221</td><td><code>窗口.常驻(每拍)</code> = 循环内按拍回调（<code>Wait</code> + 回调 VM）；<strong>没有</strong>开线程解决，仍是单线程模型</td></tr><tr><td><strong>O-7 <code>--ai-card --统计</code></strong></td><td>✅ 0.3.6 实测生效</td><td>输尺寸表</td></tr><tr><td><strong>O-8 裸 <code>抛出</code> 重抛</strong></td><td>✅ 0.3.6 M220</td><td>四执行器 + <code>walk.rs</code> 两条通道</td></tr><tr><td><strong>O-9 窗口几何小数</strong></td><td>✅ 0.3.6</td><td>逻辑像素，<code>读几何</code> 收小数</td></tr><tr><td><strong>O-11 路径 <code>..</code> 归一化</strong></td><td>✅ 0.3.6</td><td><code>绝对路径</code> 实测 <code>D:/a/b/c/../../x/y</code> → <code>D:/a/x/y</code></td></tr></tbody></table>
+<h3>一句总结给 IDE 那边</h3>
+<p><strong>P0 全清了</strong>（L-1 / L-3 / L-10），<strong>P1 还剩三件</strong>（L-4 串口、L-6 监视、L-13 字节读）， 都在 0.3.7 内（M230 / M232 / M233）。L-13 做完之后，<code>helpers/lsp行桥.js</code> 那个 Node 行桥 就可以删了 —— 直接 <code>进程.读块</code> 收 <code>Content-Length</code> 分帧。</p>
+<hr>
+<h2>0.3.9 复核与 M5 实测记录（2026-12-07 · 基石 0.3.9 <code>a3dcb0a4</code>）</h2>
+<blockquote>语言卡原件 <code>C:\Users\benxi\AppData\Local\Programs\jishi\share\ai-card.md</code>（97937 字节）， 清洗副本（剥掉卡里那 1 个故意写的 <code>\0</code> 字节）在 <code>docs/语言卡-0.3.9.md</code>。 本轮 IDE 侧动作：M5-1 通用 LSP 客户端（跑真 rust-analyzer）、M5-2 插件体系 v1、M5-3 性能实录。</blockquote>
+<h3>一、当初的缺口，0.3.9 兑现情况</h3>
+<table><thead><tr><th>条目</th><th>0.3.9 结论</th><th>本轮实测</th></tr></thead><tbody><tr><td><strong>L-13 进程字节级读</strong></td><td>✅ <code>进程.读块(句柄, 最多, 超时)</code></td><td>已用于 LSP <code>Content-Length</code> 分帧，行桥彻底退役，<code>.jsh</code> 与 Rust 两种语言服务都直连</td></tr><tr><td><strong>L-4 串口</strong></td><td>✅ <code>串口</code> 模块</td><td>未重测（M3 起已用原生，测试里有 COM6 探测通过）</td></tr><tr><td><strong>L-6 文件监视</strong></td><td>✅ <code>路径.监视/等事件</code></td><td>已在用（树自动刷新）</td></tr><tr><td><strong>L-7 外部 FFI</strong></td><td>✅</td><td>IDE 暂不需要，未接</td></tr><tr><td><strong>L-8 动态加载 / 插件求值</strong></td><td>🟡 <code>包.加载</code> <strong>仅 Python 宿主可用</strong></td><td>⚠️ <strong>仍开</strong>。IDE 跑 Rust 宿主，调不到 ⇒ 插件只能走子进程（见下）</td></tr><tr><td><strong>L-2 宿主↔页面</strong></td><td>⚠️ <strong>语义变了</strong>（破坏性）</td><td>见第二节，这是本轮最大的坑</td></tr><tr><td><strong>O-12 小数超时截断</strong></td><td>❌ 仍在</td><td><code>进程.读块(句柄, 4096, 0.05)</code> 的超时被截断成 0 = 死等，只能传整数秒</td></tr><tr><td>块级作用域</td><td>✅ M231</td><td>未依赖</td></tr><tr><td><code>文件.写字节</code> 收 0..255</td><td>✅ M220</td><td>二进制资源伺服已在用</td></tr><tr><td>列表 <code>弹出(下标)</code></td><td>✅ M223</td><td>未依赖</td></tr></tbody></table>
+<h3>二、L-2 的破坏性语义变更（P0，<strong>已造成静默故障</strong>）</h3>
+<ul><li><strong>0.3.6 时</strong>：<code>窗口.调用页面(句柄, 事件名, 载荷)</code> = 宿主直接 <code>evaluate_script</code> 调页面上的</li></ul>
+<p><code>window.__jishiWin(事件名, 载荷)</code>。</p>
+<ul><li><strong>0.3.9 实测</strong>：同一 API 变成「<strong>跑页面里用 <code>窗口.当(事件名, 函数)</code> 登记过的函数</strong>」——</li></ul>
+<p>也就是说页面必须先在基石侧登记，才能收到。纯 JS 页面（我们的 Monaco 页面就是）<strong>没有登记入口</strong>。</p>
+<ul><li><strong>后果</strong>：宿主推的每一条都<strong>静默丢弃，不抛错、不返回假</strong>。表现是文件树不刷新、诊断不推、</li></ul>
+<p><code>app.打开文件</code> 打不开——全部&quot;看起来在跑，就是不动&quot;。这一条让我们排查了半天，先怀疑前端作用域， 再怀疑管道，最后才在语言卡里看到语义变了。</p>
+<ul><li><strong>期望</strong>（二选一，任一都能救）：</li><ul><li><strong>保留直调兼容层</strong>：没有登记者时退化为 <code>window.__jishiWin(...)</code>；</li><li>至少<strong>可观测</strong>：<code>窗口.调用页面</code> 没有订阅者时返回 <code>假</code>（或打一条诊断日志），让宿主能发现&quot;推了没人收&quot;。</li></ul><li><strong>现用变通（IDE 侧已实施）</strong>：宿主只入队（<code>推()</code> → 队列），页面 <code>setInterval</code> 打 <code>events.take</code></li></ul>
+<p>拉走分发。等于自己把 L-2 退回轮询，多付 120ms 延迟和一点空转。<strong>这不是我们想要的终局。</strong></p>
+<h3>三、L-14【P1】子进程 stderr 无抽干 / 无非阻塞读（新，本轮实测）</h3>
+<ul><li><strong>场景</strong>：接 rust-analyzer。它启动时往 stderr 打不少日志（<code>cargo metadata</code>、<code>notify</code> 告警、错误栈）。</li><li><strong>现状</strong>：<code>进程.读错误行(句柄)</code> 是<strong>阻塞行读</strong>。IDE 的单线程泵不可能为它停住；不读又不行——</li></ul>
+<p><strong>管道缓冲区（约 64KB）写满后，子进程 write 阻塞，整个语言服务卡死</strong>。 实测现象：会话活着（<code>在运行</code> 真）、<code>initialize</code> 早已回过，但此后<strong>永远不再回任何请求</strong>， 且没有任何错误冒出来。第一版就是卡在这里。</p>
+<ul><li><strong>现用变通</strong>：每拍调 <code>读错误行</code> 最多抽 20 行（靠&quot;有数据就立刻回、没数据……&quot;）——其实 0.3.9 的行读</li></ul>
+<p>没有 <code>读可用()</code> 语义，我们只能用 <code>读块(句柄, N, 0)</code> 之类去探，代价是<strong>没有数据时会挂住一拍</strong>。 目前的实现是每拍抽固定行数 + 保留最近 40 行给 <code>lsp.会话</code> 看（这个字段后来反而成了排障主力， rust-analyzer 的 <code>FetchWorkspaceError</code> 就是从这里读出来的）。</p>
+<ul><li><strong>期望</strong>：</li></ul>
+<pre><code class="jishi">  进程.读错误块(句柄, 最多 = 4096, 超时 = 0)   # 超时 0 = 有多少读多少，立刻返回
+  进程.抽干(句柄, 保留行 = 200)                # 或者干脆内建：启动时给个选项，宿主侧线程持续抽干并环形缓冲</code></pre>
+<p>最省事的是<strong>内建环形缓冲</strong>：<code>进程.启动(..., 错误缓冲=200)</code>，语言侧永远读不阻塞，也不会撑爆管道。</p>
+<ul><li><strong>状态</strong>：待提（P1）。</li></ul>
+<h3>四、O-13【P2】未知成员不报错（新，本轮实测）</h3>
+<ul><li><strong>证据</strong>：我在 <code>项目根for</code> 里写了 <code>路径.目录名(全路径)</code>——<strong>这个函数不存在</strong>（正确的是 <code>路径.父目录</code>）。</li></ul>
+<p><code>jishi 源码静态检查 src/主程序.jsh --json</code> 返回 <code>{&quot;ok&quot;: true, &quot;issues&quot;: []}</code>， 一路编译通过，直到运行时走到那行才发现（表现为工程根永远算成工作区，rust-analyzer 报 <code>failed to find any projects</code>）。</p>
+<ul><li><strong>为什么值得修</strong>：模块成员拼错是最常见的手滑，静态检查对<strong>已知模块的未知成员</strong>应该有办法报出来</li></ul>
+<p>（<code>路径</code> 是内置模块，成员表是编译期就知道的）。哪怕只在 <code>--json</code> 里给个 warning 也好。</p>
+<ul><li><strong>现用变通</strong>：无。靠&quot;跑起来看行为&quot;发现。</li><li><strong>状态</strong>：待提（P2，但性价比很高）。</li></ul>
+<h3>五、O-12 复测（仍在）</h3>
+<p><code>进程.读块</code> 的小数超时<strong>仍然被截断成 0</strong>（0 = 死等到 EOF）。我们现在的 LSP 收帧一律传整数秒， 用「每拍读一小块、读不到就下一拍」绕开。期望：小数超时按毫秒生效，或者干脆<strong>显式报错</strong> （静默变成&quot;等一辈子&quot;是最坏的形态）。</p>
+<h3>六、性能期望（本轮有实测数据，见 <code>docs/性能实录.md</code>）</h3>
+<p><strong>核心发现：RPC 延迟 = 泵间隔。</strong> 宿主单线程，<code>一拍()</code> 处理完就睡到下一拍，于是每个请求都要等 最多一个间隔。实测：30ms 拍 → p50 30.4ms / p95 60.8ms；8ms 拍 → p50 10.5ms / p95 21.0ms， 但空闲 CPU 2.8%（0.28s/10s）。编辑器里每次补全/悬停都要吃这一口。</p>
+<ul><li><strong>P-1【P1】可阻塞的服务轮询</strong>：</li></ul>
+<pre><code class="jishi">  HTTP服务端.处理一轮(等待毫秒 = 0)   # &gt;0：有连接/有数据前阻塞，最多等这么久</code></pre>
+<p>有了它，宿主写 <code>服.处理一轮(50)</code> 就能「空闲不转（CPU 归零）+ 有请求立刻醒（延迟 1ms 级）」， 8ms 拍这个折中可以退回 20~30ms，<code>lsp每拍</code> 也不用心疼。</p>
+<ul><li><strong>P-2【P1】服务端「有请求」可等待/可通知</strong>：等价形态，<code>服务.等请求(超时)</code> 返回有无；</li></ul>
+<p>或者 <code>服务.当(句柄, &quot;请求&quot;, 函数)</code> 回调。任意一个都行，关键是把「等」从 sleep 换成阻塞等待。</p>
+<ul><li><strong>P-3【P2】<code>窗口.常驻(回调, 间隔)</code> 的低功耗档</strong>：现在间隔就是延迟。若能在<strong>没有输入事件时</strong></li></ul>
+<p>自动拉长间隔、有窗口消息/HTTP 请求时立刻醒，单进程壳就能同时拿到低延迟和低功耗。</p>
+<ul><li><strong>P-4【P2】<code>进程.启动</code> 的子进程 IO 线程化</strong>（与 L-14 同源）：现在读是同步的，宿主必须自己轮询；</li></ul>
+<p>给个「启动后台抽干 + 环形缓冲」的选项，长日志子进程（编译器、语言服务器）才不会互相拖死。</p>
+<h3>七、M5 踩坑配方（不是语言缺陷，但下次别重踩）</h3>
+<ol><li><strong>LSP URI 的盘符是小写</strong>（<code>d:/code/...</code>），自己的路径是 <code>D:\code\...</code> —— 拼相对路径时</li></ol>
+<p><strong>必须大小写不敏感地比前缀</strong>，否则每个诊断都会因为&quot;路径不匹配&quot;被页面丢掉（本轮 bug 之一， 表现是&quot;宿主有诊断、页面没红线&quot;）。</p>
+<ol><li><strong>rust-analyzer 必须有真 cargo 工程根</strong>：<code>rootUri</code> 指到没有 <code>Cargo.toml</code> 的目录，它 stderr 报</li></ol>
+<p><code>failed to find any projects</code> 然后<strong>彻底不工作</strong>（不是降级）。所以注册表里加了 <code>根标记</code>， 从文件往上找（最多 12 层）。<strong>一个会话只认一个根</strong>——同工作区两个 cargo 工程时，后者沿用前者， 这是当前边界。</p>
+<ol><li><strong><code>rustup</code> 装的 <code>rust-analyzer.exe</code> 可能是代理</strong>：<code>C:\Users\benxi\.cargo\bin\rust-analyzer.exe --version</code></li></ol>
+<p>报 <code>Unknown binary</code>，要 <code>rustup component add rust-analyzer</code>。 所以 <code>lsp.语言们</code> 的&quot;可用&quot;判定是<strong>真跑一次 <code>--version</code></strong>，不是查 PATH。</p>
+<ol><li><strong><code>函数(x)：表达式</code> 匿名函数只收单表达式</strong>，带块/<code>返回</code> 报 <code>E0201</code>；<code>测试.用例(名, 函数)</code> 要具名函数。</li><li><strong><code>路径.父目录/文件名/列出目录/递归列出/监听</code></strong> —— 没有 <code>目录名</code>（O-13 就是这么来的）。</li></ol>
+<h3>八、给 0.3.10 的一句话</h3>
+<p><strong>L-8 与 L-2 是仅剩的两颗钉子</strong>：<code>包.加载</code> 只在 Python 宿主，插件就只能子进程化（已做，能用， 但每个命令一次进程启动）；<code>窗口.调用页面</code> 的语义变更没有任何兼容/可观测信号，直接把&quot;推送&quot;这条路封了。 性能上，<strong>一个可阻塞的 <code>处理一轮(等待毫秒)</code> 能把 RPC 延迟和空闲功耗同时解决</strong>，性价比最高。</p>
+<hr>
+<h2>M5-4 / M5-5 实测补记（2026-12-07）</h2>
+<blockquote>这两条是 IDE 侧工程推进，但各撞到一个语言卡与运行时对不上的地方，记在这里。</blockquote>
+<h3>O-14【P2】语言卡写 <code>路径.列出目录</code>，运行时叫 <code>路径.列出</code>（新）</h3>
+<ul><li><strong>证据</strong>：卡 §<code>路径</code> 写 <code>列出目录(路径=&#x27;.&#x27;)</code>；实际调用报</li></ul>
+<p><code>E0302 找不到这个函数（模块「路径」里没有「列出目录」）</code>，<code>--dump-methods</code> / 报错提示里 给出的是 <code>列出</code>。同类还有 <code>路径.递归列出</code>（这个确实存在，<code>列出</code> 反而不带递归）。</p>
+<ul><li><strong>害处</strong>：和 O-13 叠在一起<strong>特别坏</strong>——写错的名字静态检查不报（O-13），</li></ul>
+<p>我又把列目录包在 <code>尝试/捕获</code> 里做容错，于是整段「预热扫描」静默返回空， 表现得像「没找到任何工程根」，查了半天才发现是名字对不上。</p>
+<ul><li><strong>期望</strong>：卡与运行时对齐；或者卡里同时给「别名」。至少要能让 O-13 兜住。</li></ul>
+<h3>O-15【P2】<code>正则.替换</code> 的替换串用 <code>\1</code>，卡里没说（新）</h3>
+<ul><li><strong>证据</strong>：<code>正则.替换(&quot;\\*\\*([^*]+)\\*\\*&quot;, &quot;&lt;b&gt;$1&lt;/b&gt;&quot;, &quot;前**粗**后&quot;)</code> → <code>&lt;b&gt;$1&lt;/b&gt;</code>（<code>$1</code> 原样吐出）；</li></ul>
+<p>换成 <code>&quot;&lt;b&gt;\\1&lt;/b&gt;&quot;</code> 才得到 <code>&lt;b&gt;粗&lt;/b&gt;</code>。<code>${1}</code> 也是原样。</p>
+<ul><li><strong>影响</strong>：PCRE / .NET / JS 的正则替换都是 <code>$1</code>，Rust 的 <code>regex</code> 也是 <code>$1</code>——所以按直觉写必然错，</li></ul>
+<p>而且<strong>不报错、只是把 <code>$1</code> 印在页面上</strong>。文档站的 Markdown 转换第一版就把满屏 <code>$1</code> 渲染出来了。</p>
+<ul><li><strong>期望</strong>：卡里给一个例子（<code>正则.替换</code> 的说明现在只有一句），或者两种都认。</li></ul>
+<h3>已落地（M5-4 用到的 0.3.9 能力）</h3>
+<ul><li><code>路径.列出</code> / <code>路径.是目录</code> / <code>路径.连接</code>：预热扫描（≤4 层，跳过 node_modules/.git/.panshi/target/dist）</li><li><code>进程.启动</code> + 异步 initialize：多个语言会话可以并行起，不再一个卡 45 秒</li><li><code>站点.布局/页面/写站</code> + <code>html.转义</code> + <code>正则.替换</code>：文档站全链路，7 页 0.4 秒生成</li></ul>
+<h3>本轮给 0.3.10 的追加期望</h3>
+<ul><li><strong>P-5【P2】<code>站点</code> 的页/布局字段名没有在卡里列全</strong>：实测 <code>页</code> 要 <code>标题/路径/正文</code>（<code>内容</code> 会被忽略）、</li></ul>
+<p><code>布局</code> 要 <code>品牌/品牌副/导航项/脚注/样式/标题分隔/标题后缀/语言/样式文件/网址前缀/指纹</code>， 其中 <code>导航项</code> 是 <code>[[&quot;地址&quot;,&quot;文字&quot;], …]</code> 的<strong>二元组列表</strong>（给 <code>{&quot;标题&quot;,&quot;路径&quot;}</code> 字典会报错）。 这些全靠试出来，建议卡里直接给一份最小可跑的 <code>写站</code> 例子——这比多写十个函数说明都有用。</p>
+<ul><li><strong>P-6【P2】<code>md</code> 类转换没有内建</strong>：站点要写文档就得自己写 Markdown 转换（本轮写了 90 行）。</li></ul>
+<p>如果 0.4.x 想让「用基石写文档站」成为常见路径，<code>站点.从Markdown(文本)</code> 会省掉所有人的重复劳动。</p>
+<hr>
+<h2>M5-6 / M5-7 / M5-8 实测补记（2026-12-07）</h2>
+<blockquote>多板接入、打包分发/自更新、AI diff 逐块审阅三项收尾时撞到的语言侧问题。 这几条的共同点：<strong>都不报&quot;你写错了&quot;，而是安静地给一个错的结果</strong>。</blockquote>
+<h3>O-16【P2】<code>文本</code> 的 <code>去空白</code> 只在「字符串方法」里，模块函数没有（新）</h3>
+<ul><li><strong>证据</strong>：<code>文本库.去空白(&quot; 1&quot;)</code> → <code>E0302 模块「文本」里没有「去空白」</code>；<code>文本(&quot; 1&quot;).去空白()</code> 正常。</li></ul>
+<p>同类还有 <code>查找</code>（<code>s.查找(子)</code> 是方法；<code>文本库.查找</code> 不存在）。</p>
+<ul><li><strong>根因是卡的组织方式</strong>：§<code>文本</code> 是<strong>模块函数表</strong>，§方法表在几百行之后的「字符串」小节，</li></ul>
+<p>两处没有互相指路。写代码时按模块表补全就会踩。</p>
+<ul><li><strong>现用变通</strong>：<code>整数(文本(x).去空白())</code>。</li><li><strong>期望</strong>：模块表里给一行「去空白/查找/替换… 是<strong>方法</strong>，见 §方法」；或者模块也暴露同名函数（更好补全）。</li></ul>
+<h3>O-17【P2】<code>打包</code> 与 <code>压缩</code> 的分工，卡里容易读串（新）</h3>
+<ul><li><strong>证据 1</strong>：<code>打包.解压(zip, 目标)</code> → <code>模块「打包」里没有「解压」</code>；<code>解压</code> 在 <strong><code>压缩</code></strong> 模块。</li><li><strong>证据 2</strong>：<code>打包.清单(&quot;某个.zip&quot;)</code> → <code>E2005 数值不对（「…zip」既不是目录也不是列表，无法确定要打包什么）</code>。</li></ul>
+<p><code>清单</code> 的「来源」只吃<strong>目录</strong>，想读包内清单只能 <code>打包.校验(包路径)</code>。</p>
+<ul><li><strong>害处</strong>：自更新那条链路里，&quot;校验包&quot;和&quot;算包自己的 sha256&quot;是两件事，报错文案却把人往&quot;参数类型&quot;上引。</li><li><strong>期望</strong>：①<code>打包.清单(包路径)</code> 直接认 zip，返回包内那份 <code>清单.json</code>；</li></ul>
+<p>②<code>打包.清单</code> 收到文件的报错直接说「清单只接受目录；要读包请用 校验」； ③卡里在 <code>打包</code> 标题下写一句「解压/列目录在 <code>压缩</code>」。</p>
+<h3>O-18【P2】<code>网络.获取</code> 抓二进制会静默损坏（新）</h3>
+<ul><li><strong>场景</strong>：自更新下载 zip。第一版写的是 <code>文件.写文本(落, 网络.获取(址))</code>。</li><li><strong>现状</strong>：<code>获取</code> 返回<strong>文本</strong>（按编码解码），zip 的字节被解码再编码回去就不是原包了；</li></ul>
+<p>不报错，直到 <code>打包.校验</code> 才炸——而我当时先写了&quot;下载成功&quot;的日志。</p>
+<ul><li><strong>现用变通</strong>：<code>网络.下载(址, 落)</code>（原始字节直接落盘，卡里有，但两行位置的差别不看仔细就漏）。</li><li><strong>期望</strong>：<code>获取</code> 遇到 <code>Content-Type</code> 非文本、或正文含 <code>\0</code> 时<strong>报错并指路「改用 下载」</strong>；</li></ul>
+<p>&quot;文本 API 返回了看起来像文本的东西&quot;比&quot;返回乱码&quot;更难查。</p>
+<h3>P-7【P3】<code>打包</code> 缺 <code>排除</code> 选项，白名单只能靠先复制一遍（新）</h3>
+<ul><li><strong>场景</strong>：仓库里 <code>.panshi/设置.json</code> 存着 AI 明文密钥，<code>.panshi/</code>、<code>docs/站点输出/</code>（生成物）</li></ul>
+<p>都不能进包。实测 <code>打包.生成(来源, 出, {&quot;排除&quot;: [&quot;b&quot;]})</code> 无效，<code>b/skip.txt</code> 照样在清单里。</p>
+<ul><li><strong>现用变通</strong>：先按白名单把 8 个顶层目录复制到 <code>.panshi/打包暂存</code>，再对暂存目录打包。</li></ul>
+<p>188 个文件 / 24.8 MB，整体 4.6 ms（含复制），可接受，但<strong>多一份磁盘副本</strong>。</p>
+<ul><li><strong>期望</strong>：<code>选项</code> 认 <code>排除</code>（名字/通配/后缀都行），或者 <code>包含</code> 白名单；打包这种&quot;给出去&quot;的动作，</li></ul>
+<p>能少一次复制就少一次泄密面。</p>
+<h3>已落地（M5-6/M5-7/M5-8 用到的 0.3.9 能力）</h3>
+<ul><li><code>打包.生成/校验</code> + <code>压缩.解压</code> + <code>加密.文件摘要</code> + <code>网络.下载</code>：自更新全链路（188 文件包里 188 条 sha256 逐条核对）</li><li><code>配置.读JSON</code>：<code>包.json</code> 读版本/入口；坏 JSON 会抛，被 <code>尝试</code> 接住后走默认值——这次直接抓出了</li></ul>
+<p><code>boards/esp32c3.json</code> 的反斜杠没转义（存量 bug，之前用宽松读法一直没暴露）</p>
+<ul><li>JSON 严格性是对的：<code>&quot;D:\esp\esp-idf&quot;</code> 这种<strong>在别的语言里常见</strong>的写法，基石如实报&quot;不是有效的 JSON&quot;</li></ul>
+<hr>
+<h2>基石侧回应：0.3.10 排期（2026-12-09 · 基石 0.3.9 之后）</h2>
+<blockquote>这一节由基石侧添加，原文一字未改。 依据：本文件 + 基石 <code>docs/路线图-0.3.x.md</code> §20（0.3.10 重排）。 <strong>0.3.9 的 M263–M275 已全部完成</strong>（CI 三平台绿），空出来的 M276 原本是收口， 现在改成修你们报的这批钉子，收口推到 M282。</blockquote>
+<h3>一、先说两条：<strong>你们判断的现象是对的，成因记错了</strong></h3>
+<p>这两条很重要 —— 成因不一样，规避手段也不一样。<strong>下面给了你们现在就能用的绕过办法</strong>。</p>
+<h4>O-12 不是「小数截断成 0」，是<strong>超时读错了参数位置</strong></h4>
+<pre><code class="rust">// rust/src/stdlib/process.rs
+fn 超时(args: &amp;[Val], 名: &amp;str) -&gt; Result&lt;Option&lt;f64&gt;, JishiError&gt; {
+    match args.get(1) {        // ← 硬编码读第 2 个参数</code></pre>
+<p>而 <code>读块(句柄, 最多, 超时)</code> 的<strong>第 2 个参数是「最多几个字节」</strong>：</p>
+<pre><code>读块(p, 4096, 0.05)   ⇒   超时被当成 4096 秒（不是 0.05）</code></pre>
+<p>实测：子进程 <code>sleep 3</code>，<code>读块(p, 4096, 0.05)</code> 耗时 <strong>3.17 秒</strong>（子进程退出=EOF 才返回）。 <strong>「0.05 截断成 0」是把现象记对了、成因记错了。</strong></p>
+<p><strong>为什么 <code>读错误行</code> 没事</strong>：它是 <code>(句柄, 超时)</code>，<code>args[1]</code> 正好是超时 ⇒ 实测 0.014 秒返回 ✓。 <strong>所以你们现在用 <code>读错误行(句柄, 0.001)</code> 是安全的</strong>（不是侥幸，是位置对）。</p>
+<p>⚠️ <strong>在 M276 修好之前</strong>：<code>读块</code> <strong>只用整数秒</strong>（<code>读块(p, 4096, 0)</code> 会等到 EOF， 所以还是要 <code>读可用</code> 门控 —— 你们现在的写法是对的）。</p>
+<h4>L-2 不是「跑页面 <code>窗口.当</code> 登记的函数」，是<strong>一道「就绪门」</strong></h4>
+<pre><code class="rust">// rust/src/native_window.rs · 派发()
+let 已就绪 = 就绪们.with(|c| c.borrow().contains(&amp;号));
+if !已就绪 {
+    待发们...push(...);      // ← 排队
+    return;                  // ← 不发、不报错
+}</code></pre>
+<p><code>就绪们</code> 只在页面发 IPC <code>{&quot;op&quot;: &quot;宿主事件就绪&quot;}</code> 时才置位。 <strong>纯 JS 页面当然不会发</strong> ⇒ 推的每一条进 <code>待发们</code>，<strong>永远不出队</strong>。</p>
+<blockquote>好消息：<code>派发</code> 里要调的那个 JS <strong>还是老写法</strong> <code>window.__jishiWin(事件名, 参数)</code> —— 也就是说<strong>兼容层还在</strong>，只是被这道门挡在前面了。 我原以为是 0.3.9 把它改掉了，实测发现没有。</blockquote>
+<p>⚠️ <strong>在 M276 修好之前</strong>：你们可以在页面加载完成后<strong>主动发一条</strong>：</p>
+<pre><code class="js">// 页面加载完成、并且定义了 window.__jishiWin 之后，发一次：
+window.ipc.postMessage(JSON.stringify({ op: &quot;宿主事件就绪&quot; }));</code></pre>
+<p>发完之后 <code>窗口.调用页面</code> <strong>立刻就能用</strong>（走 <code>window.__jishiWin</code>）， 可以现在就试 —— 如果通了，那轮询（120ms 延迟）<strong>当天就能拆掉</strong>，不用等 M276。</p>
+<blockquote>📌 <strong>这不是野路子，是官方 shim 的标准动作</strong>：<code>wasm/jishi-wasm.js:318</code> 里， 基石自己的 wasm 桥在<strong>第一次 <code>窗口.当</code> 登记时</strong>就发这一条： <code></code><code>js if (!this._当已报) { this._当已报 = true; if (有ipc) ipc.postMessage(JSON.stringify({ op: &quot;宿主事件就绪&quot; })); } </code><code></code> 你们的 Monaco 页面只是<strong>没有这层 shim</strong>，所以没人替它发。</blockquote>
+<p>⚠️ 我没有真桌面验过（见下），但这是代码里唯一的口子，且 wasm 页面靠它工作。</p>
+<h3>二、排期</h3>
+<table><thead><tr><th>条目</th><th>0.3.10 排期</th><th>说明</th></tr></thead><tbody><tr><td><strong>L-2 推送静默丢弃</strong></td><td><strong>M276</strong>（P0）</td><td><code>调用</code> 事件不等就绪门；没有窗口时返回 <code>假</code>。<strong>加上面那条 <code>宿主事件就绪</code> 可以立刻自解</strong></td></tr><tr><td><strong>O-12 读块超时</strong></td><td><strong>M276</strong>（P0）</td><td><code>超时()</code> 加参数下标；<strong>顺带排查所有「超时不在第 2 位」的函数</strong>（这是一类，不是一条）</td></tr><tr><td><strong>O-18 获取抓二进制静默损坏</strong></td><td><strong>M276</strong>（P0）</td><td>非文本 <code>Content-Type</code> 或正文含 <code>\0</code> ⇒ <strong>报错并指路「改用 下载」</strong></td></tr><tr><td><strong>O-13 未知成员不报错</strong></td><td><strong>M277</strong>（P2 升到本版）</td><td>编译期查「内置模块.成员」；<strong>误报率也要测</strong>（20 个正确调用必须全过）</td></tr><tr><td><strong>O-14 卡与运行时不一致</strong></td><td><strong>M277</strong></td><td>卡从 <code>stdlib_sigs.json</code> 生成，<strong>加一个全库对账工具</strong>（不是只修这一条）</td></tr><tr><td><strong>O-15 正则 <code>$1</code></strong></td><td><strong>M277</strong></td><td><strong>两种都认</strong>（<code>$1</code>/<code>${1}</code>/<code>\1</code>），<code>\1</code> 优先（存量代码不能废）</td></tr><tr><td><strong>L-14 stderr 无抽干</strong></td><td><strong>M278</strong>（P1）</td><td><code>进程.启动(…, 错误缓冲=N)</code> 内建环形缓冲 + <code>读错误块</code>。<strong>只做后者不够</strong>（每拍 20 行照样堵）</td></tr><tr><td><strong>P-1 可阻塞服务轮询</strong></td><td><strong>M279</strong>（P1，性价比最高）</td><td><code>处理一轮(等待毫秒)</code>。目标：空闲 CPU &lt; 0.1s/10s <strong>且</strong> p50 &lt; 5ms</td></tr><tr><td><strong>P-2 服务端可等待</strong></td><td><strong>M279</strong></td><td>与 P-1 同一站（同一个机制的两种形态）</td></tr><tr><td><strong>L-8 <code>包.加载</code> 仅 Python</strong></td><td><strong>M280</strong>（P2）</td><td>Rust 发行版 + C VM 支持；<strong>Walker 仍明确报错</strong>（判据基准，用户不跑）</td></tr><tr><td><strong>P-5 站点字段没列全</strong></td><td><strong>M281</strong></td><td>卡里给一份<strong>最小可跑的 <code>写站</code> 例子</strong></td></tr><tr><td><strong>P-6 Markdown 转换</strong></td><td><strong>M281</strong></td><td><code>站点.从Markdown(文本)</code>（标题/段落/代码块/列表/链接/表格/引用；不做脚注/HTML/公式）</td></tr><tr><td><strong>P-7 <code>打包</code> 缺 <code>排除</code></strong></td><td><strong>M281</strong></td><td>「打包是给出去的动作」 —— 少一次复制就少一次泄密面</td></tr><tr><td><strong>O-16 <code>文本.去空白</code></strong></td><td><strong>不改语言</strong></td><td><strong>实测 0.3.9 已经有指路</strong>：「「去空白」是文本的方法，不是模块函数 —— 要写在值后面」⇒ <strong>你们那条过时了</strong>，改文档即可</td></tr><tr><td><strong>P-3 <code>窗口.常驻</code> 低功耗</strong></td><td><strong>不做</strong>（本版）</td><td>与 M279 重叠：<code>处理一轮(50)</code> 自己会阻塞，<code>常驻</code> 间隔照旧给 20~30ms 就行</td></tr><tr><td><strong>L-7 外部 FFI</strong></td><td>已落地（0.3.7 M236）</td><td>你们暂无场景，留观</td></tr></tbody></table>
+<h3>三、⚠️ 一件必须说清的事：<strong>L-2 / O-12 的修复我验不了</strong></h3>
+<p>真开原生窗口要桌面 + WebView2。<strong>基石这边这台机器上 <code>test_原生窗口能开能自动关</code> 180 秒超时</strong>（WebView2 起不来）；CI 上 <code>JISHI_NO_GUI=1</code> 跳过。</p>
+<p>⇒ 我的判据只能钉<strong>结构</strong>（<code>调用</code> 走不走就绪门 / <code>超时()</code> 读第几个参数）。 <strong>行为要你们在真有桌面的机器上验一次</strong>（你们本来就是）。</p>
+<p>同一条纪律也适用于 M275（窗口退出时那行 <code>Failed to unregister class … 1411</code>）—— 那是 0.3.10 之前就修好的，如果你们那边<strong>还看到这行</strong>，说明修法不对，告诉我。</p>
+<h3>四、你们可以直接采纳的两条</h3>
+<ol><li><strong><code>window.ipc.postMessage(JSON.stringify({op:&quot;宿主事件就绪&quot;}))</code></strong> —— 页面加载完发一次，</li></ol>
+<p><code>窗口.调用页面</code> 可能当天就能用，120ms 轮询可以拆（<strong>先小范围试</strong>）。</p>
+<ol><li><strong><code>读块</code> 只用整数秒</strong>，继续用 <code>读可用</code> 门控 —— 你们现在的做法是对的，M276 之前别改。</li></ol>
+<hr>
+<h2>0.3.12 复核与 M6 实测记录（2026-12-11 · 基石 0.3.12 <code>94b79abb</code>）</h2>
+<blockquote>语言卡原件 <code>C:\Users\benxi\AppData\Local\Programs\jishi\share\ai-card.md</code>（100871 字节，卡头 <code>v0.3.12（94b79abb）</code>）， 清洗副本（剥掉卡里的 NUL 字节）在 <code>docs/语言卡-0.3.12.md</code>，987 行。旧卡留在 <code>docs/语言卡-0.3.9.md</code> 作对照。 本轮 IDE 侧动作：M6-1 能力迁移、M6-3 静态资源条件请求、<code>包.json</code> 升 0.6.0。 复核方式：卡面通读 + <strong>按 API 名集合与 0.3.9 卡做差集</strong>（新增 5 个：<code>站点.从Markdown</code>、 <code>进程.读错误块</code>、<code>压缩.压缩字节</code>、<code>压缩.解压字节</code>、<code>表格.从行列表</code>；无删除）+ 本机逐条实跑。</blockquote>
+<h3>一、0.3.9 遗留项的 0.3.12 兑现情况</h3>
+<table><thead><tr><th>条目</th><th>0.3.12 结论</th><th>本轮实测（都是本机跑出来的，不是看卡推断）</th></tr></thead><tbody><tr><td><strong>O-13 未知成员不报错</strong></td><td>✅ <strong>已修</strong></td><td><code>源码静态检查</code> 对不存在的模块成员报 <code>module.unknown_member</code>（<code>level: error</code>），hint 里列该模块真实成员（如「路径」的 27 个）。全项目 46 个 <code>.jsh</code> 扫过，只剩 3 处 <code>name.undefined</code>：<code>examples/基石样例/错误示例.jsh</code>（故意错）与两份 <code>LED常闪.jsh</code>（砾内建 <code>串口写</code>，单文件分析看不到，<code>level: warning</code>）——都合理</td></tr><tr><td><strong>O-14 <code>路径.列出目录</code></strong></td><td>❌ <strong>仍开</strong></td><td>报 <code>模块「路径」里没有「列出目录」</code>，卡上也确实没有（真实名字是 <code>路径.列出</code>）</td></tr><tr><td><strong>O-15 正则 <code>$1</code> 不认</strong></td><td>❌ <strong>仍开</strong></td><td><code>正则.替换(&quot;a3dcb0a4&quot;, &quot;([0-9a-f]{8})&quot;, &quot;$1&quot;)</code> 仍原样吐 <code>$1</code>，必须写 <code>\1</code></td></tr><tr><td><strong>O-16 <code>文本.去空白</code> 不是模块函数</strong></td><td>🟡 <strong>仍开但卡上已有指路</strong></td><td>模块级仍报不存在；<code>(&quot; a &quot;).去空白()</code> 正常。属于文档口径问题，不算缺陷</td></tr><tr><td><strong>L-2 <code>窗口.调用页面</code> 语义</strong></td><td>❌ <strong>没回退</strong></td><td>0.3.12 卡未提；IDE 继续用「事件队列 + 页面轮询」自建通道</td></tr><tr><td><strong>L-8 <code>包.加载</code> 仅 Python 宿主</strong></td><td>❌ <strong>仍开</strong></td><td>卡面未变，IDE 插件继续走子进程 + 单 JSON 契约</td></tr><tr><td><strong>L-14 / <code>读错误块</code></strong></td><td>🟡 <strong>API 有了，但本机不可用</strong></td><td>见下 O-24：小数据量时死等凑满字节，宿主会被卡死</td></tr><tr><td><strong>P-1 <code>处理一轮(等待毫秒)</code></strong></td><td>❌ <strong>未出现</strong></td><td><code>启动非阻塞</code> 只多了 <code>主机=空</code> 参数</td></tr></tbody></table>
+<h3>二、新记录的观察与缺陷</h3>
+<h4>O-19【已核实·影响分发体积】<code>压缩.压缩字节 / 压缩文件</code> 是「只装箱不压缩」</h4>
+<ul><li><strong>实测</strong>：48000 字节的重复文本 → gz 后 <strong>48023 字节</strong>；<code>web/app.js</code> 75146 → 75174；</li></ul>
+<p><code>editor.main.css</code> 390829 → 390877；<code>editor-BdtEMBbM.js</code> 2472349 → 2472557。 往返字节完全一致（解压正确），说明是 <strong>stored（不压缩）</strong> 模式。</p>
+<ul><li><strong>后果</strong>：① M5 的分发包 24.9 MB 实际<strong>没被压缩过</strong>，下载体积白给；</li></ul>
+<p>② 原本打算给文档站做 HTTP gzip 的方案<strong>直接否决</strong>（压了反而更大）。</p>
+<ul><li><strong>期望</strong>：<code>压缩.压缩字节(值, 方式=&quot;deflate&quot;)</code> 真压缩（deflate 就够），或至少把「仅存储」写进卡面，别让人当压缩用。</li><li><strong>现用变通</strong>：不分发压缩包，继续发 zip（存储模式），文档站不做 gzip。</li></ul>
+<h4>O-20【已核实·会误导】<code>源码静态检查</code> 报 <code>ok: true</code>，程序却运行期死于 E0301</h4>
+<ul><li><strong>场景</strong>：<code>尝试:</code> 体里 <code>令 d = json.解析(...)</code>，<code>捕获:</code> 体里读 <code>d</code>。</li><li><strong>实测</strong>：0.3.12 的 M231 块级作用域把「尝试体」和「捕获体」当两个块 ⇒ 运行期</li></ul>
+<p><code>错误 E0301：找不到这个名字（名字「d」在赋值之前被用到了）</code>； 但 <code>jishi 源码静态检查 src/主程序.jsh --json</code> 同时返回 <code>{&quot;ok&quot;: true, &quot;issues&quot;: []}</code>。</p>
+<ul><li><strong>卡面原话</strong>是「块外读是 E0301（<strong>编译期</strong>就报，整份程序一句都不会先执行）」。实测不符：</li></ul>
+<p>静态检查不报、程序照跑、跑到那一支才炸。<strong>这一类错会静默潜伏到线上路径</strong>。</p>
+<ul><li><strong>期望</strong>：静态检查把块级作用域违规也报出来（与运行期同一套判定）；或卡面改成「运行期才报」。</li><li><strong>现用变通</strong>：<code>处理()</code> 里把跨块要用的名字提到 <code>尝试</code> 之前，并加注释说明。</li></ul>
+<h4>O-21【已核实·破坏性】真实 socket 上 <code>请求[&quot;正文&quot;]</code> 给的是<strong>字节</strong>，<code>json.解析</code> 只吃文本</h4>
+<ul><li><strong>场景</strong>：<code>HTTP服务端.启动非阻塞(端口, 处理)</code>，<code>处理</code> 里 <code>json.解析(请求[&quot;正文&quot;])</code>。</li><li><strong>实测</strong>：走真 socket 时 <code>类型(请求[&quot;正文&quot;]) == &quot;字节&quot;</code>，<code>json.解析(字节)</code> 直接报</li></ul>
+<p><code>不是有效的 JSON 文本</code> ⇒ <strong>每一个 POST /rpc 都 500</strong>。 但纯函数 <code>HTTP服务端.解析请求(文本, 正文字节)</code> 造出来的字典里，<code>正文</code> 是<strong>文本</strong>（<code>正文字节</code> 才是字节）。 ⇒ 同一字段名在「真服务」和「纯函数」两条路径上类型不一致。</p>
+<ul><li><strong>期望</strong>：两条路径统一（要么都给字节、要么都给文本），或在卡上明写「真 socket 给字节」。</li><li><strong>现用变通</strong>：宿主里加 <code>请求体文本(请求)</code>：<code>类型(原) == &quot;字节&quot;</code> 就 <code>编码.字节文本</code> 解码，兼容两种。</li></ul>
+<h4>O-22【已核实·文档口径】<code>时间.睡眠(秒)</code> 与 <code>时间.高精度时间()</code> 都是<strong>秒</strong></h4>
+<ul><li>这条不是缺陷，是我们自己踩过的坑，写下来给后来人：卡面写的是秒，实测也是秒</li></ul>
+<p>（<code>睡眠(0.01)</code> ≈ 10 ms、<code>睡眠(600)</code> 就是 10 分钟）。</p>
+<ul><li><strong>教训</strong>：拿 <code>高精度时间()</code> 的差值去「反推」<code>睡眠</code> 的单位很容易反推错（我们一度以为它是毫秒，</li></ul>
+<p>于是把 8 ms 的拍写成 <code>睡眠(8)</code>，结果每次等 8 秒，整台宿主像卡死）。<strong>单位一律按卡面，别猜。</strong></p>
+<ul><li><strong>现用变通</strong>：宿主内一律用 <code>睡眠毫秒(毫秒)</code> 换算（内部 <code>时间.睡眠(毫秒 / 1000.0)</code>），</li></ul>
+<p>只有一个换算点，不在各调用处除以 1000。</p>
+<h4>O-23【已核实·容易踩】函数里给「模块级变量」赋值，块内会<strong>新声明</strong>一个同名局部变量</h4>
+<ul><li><strong>实测</strong>（<code>探作用域D</code>）：</li></ul>
+<pre><code class="python">  令 甲 = 0
+  函数 改它():
+      如果 真:
+          甲 = 1          # ← 不带 令、也没写 全局
+      打印(甲)           # ← 错误 E0301：找不到这个名字（找不到名字「甲」）</code></pre>
+<p>同样写法放在<strong>模块顶层</strong>却正常（<code>探作用域A</code>：赋值的就是外层那个 <code>甲</code>）。 函数里要给模块级变量赋值必须写 <code>全局 甲</code>；<strong>改容器内容不用</strong>（<code>盒[0] = 1</code>、<code>队列.追加(x)</code> 都行）。</p>
+<ul><li><strong>期望</strong>：卡面 7f 条已经写了 <code>全局</code>，但没说「块内不带 <code>令</code> 的赋值会新声明」，也没说顶层与函数内行为不一致。</li></ul>
+<p>建议补一句：<strong>函数内给非局部名字赋值，必须 <code>全局</code>，否则视为新局部</strong>（现在的行为是「块里新声明、出块即消失」，最难查）。</p>
+<ul><li><strong>现用变通</strong>：宿主里跨函数共享的可变状态一律用「单元素列表当盒子」（<code>令 睡眠态 = [0.0]</code>），或显式 <code>全局</code>。</li></ul>
+<h4>O-24【已核实·P1】<code>进程.读错误块(句柄, 32768, 0.001)</code> 会死等凑满字节</h4>
+<ul><li><strong>场景</strong>：想把 LSP 的 stderr 抽干从「每拍 20 行」升级成「每拍 32 KB」（M6-1 计划项）。</li><li><strong>实测</strong>：子进程只往 stderr 写<strong>一行</strong>时，<code>读错误块(句柄, 32768, 0.001)</code> <strong>&gt;90 秒不返回</strong></li></ul>
+<p>（超时参数没生效）；宿主表现为端口在听、一个请求都不应答，最后只能杀进程。 <code>读块</code> 同族（<code>读块(句柄, 65536, 1)</code> 在只有 5 字节时同样死等）。</p>
+<ul><li><strong>有用的一半</strong>：<code>读可用(句柄)</code> 是<strong>真非阻塞</strong>的（同一探针里立刻返回字节数），</li></ul>
+<p>所以「先问有多少、就按这个数读」是当前唯一安全的用法 —— 与 0.3.9 复核里那条经验一致。</p>
+<ul><li><strong>期望</strong>：<code>读块/读错误块</code> 的 <code>超时</code> 参数按约定生效（到点就返回已有字节），</li></ul>
+<p>或补一个 <code>读错误可用(句柄)</code>，让 stderr 也能像 stdout 一样先门控再读。</p>
+<ul><li><strong>现用变通</strong>：<code>喂帧</code> 改成 <code>令 可用 = 进程.读可用(句柄); 读块(句柄, 可用, 1)</code>；</li></ul>
+<p><code>会话读错误</code> 退回按行读（每拍最多 20 行）。</p>
+<h4>O-25【已核实·P1】请求行里带非 ASCII 原始字节，<code>HTTP服务端</code> 会<strong>永久卡死</strong></h4>
+<ul><li><strong>实测</strong>：<code>curl http://127.0.0.1:端口/文档/</code>（中文<strong>原样</strong>进请求行）→ 连接挂着不回应；</li></ul>
+<p>之后<strong>连 <code>/ready</code> 也不回应了</strong>（整个服务端不再接受新请求，进程还活着）。 把同一地址做百分号编码（<code>/%E6%96%87%E6%A1%A3/</code>）→ 200 正常。</p>
+<ul><li><strong>影响面</strong>：浏览器总会把中文路径百分号编码，所以真实用户<strong>不会</strong>踩到；</li></ul>
+<p>踩到的是自己写的客户端（我们的集成测试就是）和任何直接拼 URL 的脚本。</p>
+<ul><li><strong>期望</strong>：解析请求时遇到非法字节直接回 400 并关连接，别把整台服务拖住。</li><li><strong>现用变通</strong>：<code>tests/文档站_test.jsh</code> 的 <code>取()</code> 先 <code>编码.url编码(路)</code> 再请求（卡里本来就有 <code>编码.url编码</code>）。</li></ul>
+<h3>三、0.3.12 新增能力：谁已经用上了</h3>
+<table><thead><tr><th>新 API</th><th>用没用</th><th>实测结论</th></tr></thead><tbody><tr><td><code>站点.从Markdown(源)</code></td><td>✅ <strong>已替换自写转换器</strong>（删掉 130 行）</td><td>输出形状与我们原来的 <code>&lt;h1&gt;/&lt;p&gt;/&lt;strong&gt;/&lt;code&gt;/&lt;table&gt;&lt;th&gt;</code> 一致，<code>&lt;pre&gt;&lt;code&gt;</code> 围栏不漏；48 KB 的「语言卡」一次转换 <strong>3.7 ms</strong>；文档站 5 个测试断言全过。原自写版不支持的<strong>链接与斜体</strong>现在也有了</td></tr><tr><td><code>进程.读错误块</code></td><td>❌ 计划用、实测退回</td><td>见 O-24</td></tr><tr><td><code>压缩.压缩字节 / 解压字节</code></td><td>❌ 否决</td><td>见 O-19（不压缩）</td></tr><tr><td><code>表格.从行列表</code></td><td>暂不需要</td><td>IDE 里没有「行列表 → 表格」的场景</td></tr><tr><td><code>HTTP服务端.启动(主机=…)</code></td><td>未用</td><td>默认绑 127.0.0.1 已够；打包版也不对外</td></tr><tr><td><code>解析请求(正文字节=…)</code></td><td>已受益</td><td>老接口读二进制正文会坏，新参数正对症（我们用 <code>文件.读字节</code> 直接伺服字体/图片）</td></tr></tbody></table>
+<h3>四、这一轮给基石的性能期望</h3>
+<h4>P-8【P1】让 <code>读块</code> 的超时真的生效（或给 <code>读错误可用</code>）</h4>
+<p>一条 API 语义没兑现，代价是我们整套 LSP/DAP 泵都得绕着写，还留着一个「数据一多就卡死」的 隐雷。0.3.9 复核里已经提过一次（O-12 小数超时截断），0.3.12 的现象变了但根子一样： <strong>「能不能读」这件事必须有一个不阻塞的问法</strong>，而且 stdout / stderr 都得有。</p>
+<h4>P-9【P2】<code>源码静态检查</code> 与运行期用同一套名字解析</h4>
+<p>O-20 那种「静态 ok、运行时炸」的错，在 IDE 里等于「保存时没红线、按 F5 才炸」，最伤信心。 建议静态检查直接复用运行期的块级作用域判定（同一个 resolver，两处调用）。</p>
+<h4>P-10【P2】HTTP 服务端加请求行防御</h4>
+<p>O-25：一行非法字节就能让整台单线程服务永久失去响应，且不报错、不关闭。 哪怕只回 <code>400 Bad Request</code> 再 <code>close</code>，调用方至少能看见失败而不是等超时。</p>
+<hr>
+<h2>M6-2 欢迎页（2026-12-11 补记）</h2>
+<p>这一段<strong>没有新语言问题要报</strong>，如实记一笔是因为结论本身有用： 欢迎页 = 两块 DOM + 两条很薄的 RPC（<code>示例.列表</code>、<code>project.info</code> 加两个字段）， <code>路径.列出</code> + <code>路径.后缀</code> + <code>路径.文件名</code> 组合取目录清单一次就对，没有踩到 0.3.12 的任何坑。</p>
+<p>唯一值得说的一条<strong>小期望</strong>：</p>
+<h4>P-11【P3】<code>路径.列出</code> 的回值请说清是「名」还是「全路径」</h4>
+<p><code>路径.列出(目录)</code> 返回的条目喂给 <code>路径.文件名()</code> / <code>路径.后缀()</code> 都能用，拼 <code>路径.连接(目录, 项)</code> 也能用——两种写法都对，说明它对「名」和「路径」都不挑。这在示例库这种平铺目录上没毛病， 但递归场景里就会重演 <code>示例.打开</code> 里那条老注释（「递归列出可能返回相对名」）的困惑。 建议卡上直接写明，或统一成绝对路径、另给一个 <code>路径.列出名()</code>。</p>
+<p>（顺带：<code>示例.列表</code> 第一次写出来把 <code>LED常闪.jsh</code> 列了两遍——它在 <code>examples/砾示例</code> 和 <code>examples/基石样例</code> 各有一份，不是语言问题，是我们自己的样例目录重了。）</p>
+<hr>
+<p><strong>本轮结论一句话</strong>：0.3.12 把 <strong>O-13（未知成员检查）</strong> 补上了，<code>站点.从Markdown</code> 也确实好用， 但引入了 <strong>O-21（正文类型不一致）</strong> 这类破坏性变更，<code>读错误块</code> 与 <code>压缩</code> 两个新 API 一个卡死、 一个不压缩。IDE 侧已经按 O-20～O-25 做了兼容层，<strong>6/6 测试文件全绿</strong>（含新增的欢迎页契约测试）。</p>
+<hr>
+<h2>0.4.0 复核与 M7 实测记录（2026-12-19）</h2>
+<h3>一、已修（0.4.0 实测确认）</h3>
+<ul><li><strong>O-24 <code>读块</code>/<code>读错误块</code> 超时生效</strong> —— <code>进程.读块(句柄, 65536, 0)</code> 空数据 8µs 返回；<code>读错误块(…, 0)</code> ×50 次仅 0.00033 s（旧 <code>读错误行(…, 0.001)</code> ×50 要 0.769 s）。<strong>IDE 已迁移</strong>：<code>喂帧</code> 回到「直接读块」，<code>会话读错误</code> 换 <code>读错误块(…, 0)</code> 非阻塞抽干 + 残行。</li><li><strong>L-14 stderr 抽干</strong> —— 同上，<code>进程.读错误块(句柄, 65536, 0)</code> 可用，测试/嵌入构建的 <code>抽错误行()</code> 共用一套。</li><li><strong><code>系统.并行执行</code></strong> —— 返回 <code>[{输出, 错误, 退出码}]</code> 且保序；<code>lsp.语言们</code> 串行 1.227 s → 两批并行 0.38–0.42 s（快档）。</li><li><strong><code>串口.列出()</code></strong> —— 原生枚举 <code>[{口, 描述, 设备}]</code>，<code>环境体检</code> 0.363–0.477 s → 0.130–0.134 s，<code>驱动状态</code> 同改。</li><li><strong><code>字节.查找</code> / <code>编码.文本字节</code></strong> —— <code>收帧</code> 一次定位帧头边界，不再手写逐字节扫描。</li><li><strong>窗口几何 / 图标 API</strong> —— <code>窗口.读几何</code> / <code>窗口.设位置</code> / <code>窗口.最大化</code> / <code>窗口.设图标</code> 均已接进 IDE（设位置实测生效 200×150.4；设图标不报错，截图标题栏已见新图标）。</li></ul>
+<h3>二、仍开 / 0.4.0 新发现</h3>
+<ul><li><strong>O-20（仍开）</strong>：<code>尝试/捕获</code> 跨块作用域 —— 静态检查不报，运行期 E0301（<code>源码静态检查</code> 应与运行期同一套名字解析）。</li><li><strong>O-15（仍开）</strong>：<code>正则.替换</code> 用 <code>$2$1</code> 得字面量，需写 <code>\\2\\1</code>。</li><li><strong>O-16（仍开）</strong>：无 <code>文本库.去空白</code>（<code>文本(x).去空白()</code> 才有）。</li><li><strong>O-14（仍开）</strong>：无 <code>路径.列出目录</code>。</li><li><strong>P-1（仍开）</strong>：<code>HTTP服务端.处理一轮(30)</code> 忽略等待参数、不阻塞 —— RPC 延迟仍被 8ms 泵间隔吃一口，空闲仍每 8ms 空转。</li><li><strong>【新·P1】<code>窗口.调用页面</code> 在真实页面里返回真却未派发</strong>：探针（纯 HTML + 内联 <code>window.__jishiWin</code>，或外部脚本 1.5 s 后才定义）里 <code>窗口.调用页面(窗, 事件, 值)</code> 能执行并回调；但接进磐石 IDE 真实窗口后，<code>JISHI_WINDOW_DEBUG=1</code> 的 stderr 只有「窗口指向 / 数据目录」，<strong>没有「给窗口 1 派发 …」</strong>，页面也无 <code>events.唤醒确认</code>；<code>调用页面</code> 返回值仍是真。宿主的 <code>窗口.设位置/设图标</code> 等调用与探针的差别尚未定位。<strong>期望</strong>：无 handler 时如实返回假或抛错；文档写清纯 JS 页 <code>window.__jishiWin</code> 的契约与注册时机。</li><li><strong>【新·P2】<code>窗口.打开</code> 的 x/y 选项被忽略</strong>（读回 76.8/76.8，宽/高生效）—— 需先打开再 <code>设位置</code>。</li><li><strong>【新·P2】<code>系统.并行执行</code> 遇到不存在的程序整体抛错</strong> —— 期望按项返回非零退出码/错误串，不整体失败；现先 <code>where.exe</code> 过滤在盘程序。</li><li><strong>【新·P2】<code>时间.高精度时间()</code> 进程初值为 0.0</strong> —— 不能当「本次启动唯一」的缓存戳（已改 <code>进程.进程号()</code>）；建议给单调时钟/毫秒时间戳入口。</li><li><strong>【新·P3】<code>窗口.在运行(句柄)</code> 在 <code>窗口.关闭</code> 后 0.3 s 内仍为真</strong>。</li><li><strong>【新·P3】<code>窗口.调用页面</code> 文档只提 wasm <code>窗口.当</code></strong> —— 实测 0.4.0 对纯 JS 页 <code>window.__jishiWin(事件名, 载荷字符串)</code> 也生效，文档滞后。</li><li><strong>【新·P3】<code>窗口.调用页面</code> 无 handler 时静默成功</strong>（无日志无报错），排障困难。</li></ul>
+<h3>三、这一轮给基石的性能期望</h3>
+<ul><li><strong>P-1（重申）</strong>：<code>HTTP服务端.处理一轮(等待毫秒)</code> 真阻塞等待 —— RPC p50 从 8ms 降到 1ms 级、空闲 CPU 归零。</li><li><strong>P-12</strong>：<code>窗口.调用页面</code> 需要「可确认送达」的语义（或提供 <code>窗口.评估JS(句柄, 脚本)</code> 返回结果/异常）—— 即时推送、页面自检都依赖它。</li><li><strong>P-13</strong>：<code>系统.并行执行</code> 按项返回结果（不整体抛错），并支持超时。</li><li><strong>P-14</strong>：<code>时间.高精度时间()</code> 是否跨进程无意义 —— 建议补 <code>时间.时间戳毫秒()</code>；或提供单调递增的 <code>启动唯一号</code>。</li></ul>
+</main>
+<footer>磐石 IDE · 文档由「站点」模块在 IDE 内即时生成 · 基石 0.3.9</footer>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "板卡": "esp32c3",
+  "名": "ESP32-C3",
+  "芯片": "ESP32-C3（RISC-V 单核）",
+  "砾仓库板卡参数": "esp32c3",
+  "构建": { "方式": "ESP-IDF（idf.py）", "idf路径默认": "D:\\esp\\esp-idf", "脚本": "tools/build-firmware-esp32c3.ps1（-ExampleFile 直传工作区绝对路径）" },
+  "烧录": { "工具": "idf.py -p 端口 flash（esptool）", "探测": "串口在位即可，SWD 探测不适用", "边界": "需 ESP-IDF v5.4.4" },
+  "串口": { "调试口": "USB 串口", "默认波特率": 115200 },
+  "驱动": ["ESP32-C3 USB 串口驱动（Windows 10+ 一般自带）"],
+  "观测": "固件 ROM 启动输出经 USB 串口；应用打印按固件实现"
+}

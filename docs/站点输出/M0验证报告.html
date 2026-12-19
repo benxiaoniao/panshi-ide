@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M0 技术验证报告</title>
+<link rel="stylesheet" href="style.7e6f0ed7.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">磐石 IDE<span>基石语言写的桌面工作台</span></div>
+  <nav><a href="index.html">首页</a><a href="0.1.1-路径图.html">磐石 IDE 0.1.1 路径图</a><a class="now" href="M0验证报告.html">M0 技术验证报告</a><a href="M1验收报告.html">M1 工作台骨架 验收报告</a><a href="性能实录.html">磐石 IDE 性能实录（M5-3）</a><a href="语言卡-0.3.12.html">基石（jishi）语言卡 v0.3.12（94b79abb）</a><a href="语言卡-0.3.9.html">基石（jishi）语言卡 v0.3.9（a3dcb0a4）</a><a href="语言卡-0.4.0.html">基石（jishi）语言卡 v0.4.0（9e3740f0）</a><a href="语言问题与期望.html">语言问题与期望记录</a><a href="路径图.html">磐石 IDE 路径图</a></nav>
+</header>
+<main>
+<h1>M0 技术验证报告</h1>
+<blockquote>磐石 IDE 路径图 M0 站（0-1 至 0-8）实测记录。 环境：Windows 11 (10.0.26300) x64；基石 jishi 0.3.4（Rust 宿主，<code>C:\Users\benxi\AppData\Local\Programs\jishi\bin\jishi</code>）；Node v24.1.0；PowerShell 5.1；无 arm-gcc / 开发板 / STM32CubeProgrammer。 日期：2026-11-17。所有数字均为本机实测；证据文件在 <code>m0/</code>（脚本）与 <code>m0/evidence/</code>（输出）。 结论标记：<strong>可行</strong> / <strong>撞墙</strong> / <strong>待板验证</strong>。</blockquote>
+<hr>
+<h2>0-1 全量签名落盘与提取 —— 可行</h2>
+<h3>做法</h3>
+<ol><li><code>jishi --lang-spec &gt; m0/langspec.json</code>（cmd 重定向保原始 UTF-8 字节，避开 PS 5.1 GBK 管道坑）。</li><li>Node 脚本解析 JSON，提取 系统/HTTP服务端/窗口/网络/压缩 五模块全部函数签名与 doc，落盘 <code>m0/evidence/关键模块签名.json</code>、<code>m0/evidence/关键模块doc.md</code>、<code>m0/evidence/签名清单.txt</code>。</li><li>签名未展开处（窗口.打开 选项键、HTTP 处理函数入参、网络超时默认值）用探针脚本实测钉死（见下）。</li></ol>
+<h3>实测数字</h3>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>langspec.json 大小</td><td>120,595 字节</td></tr><tr><td>version / content_hash</td><td>0.3.4 / <code>100097d0</code></td></tr><tr><td>stdlib 模块数（langspec）</td><td>47（<code>--dump-stdlib</code> 列 53 个名字，含 wasm 专属模块）</td></tr><tr><td>函数总数</td><td>535</td></tr><tr><td>进程相关模块</td><td><strong>无「进程」模块</strong>；进程能力仅 系统.执行/执行详细/并行执行/退出码（一次性阻塞）</td></tr></tbody></table>
+<h3>附表 A：关键模块完整签名（--lang-spec 原文，<code>=</code> 为默认值）</h3>
+<p><strong>系统</strong>（17 函数）</p>
+<table><thead><tr><th>签名</th><th>说明</th></tr></thead><tbody><tr><td><code>执行(命令, 超时=10.0)</code></td><td>返回合并 stdout+stderr 文本</td></tr><tr><td><code>执行详细(命令, 超时=10.0)</code></td><td>返回 <code>{输出, 错误, 退出码}</code>，两流分开</td></tr><tr><td><code>退出码(命令, 超时=10.0)</code></td><td>只返回退出码</td></tr><tr><td><code>并行执行(命令们, 路数=4, 超时=10.0)</code></td><td>批量并行，返回同序结果列表</td></tr><tr><td><code>打开(路径)</code></td><td>系统默认程序打开文件/网址</td></tr><tr><td><code>系统名() / 系统版本() / 机器架构() / 处理器() / 主机名() / CPU核数()</code></td><td>环境信息</td></tr><tr><td><code>当前目录() / 改目录(路径)</code></td><td>工作目录</td></tr><tr><td><code>环境变量(名字, 默认=&#x27;&#x27;) / 设环境变量(名字, 值)</code></td><td>环境变量（仅本进程）</td></tr><tr><td><code>参数()</code></td><td>脚本命令行参数（不含脚本名）</td></tr></tbody></table>
+<p><strong>HTTP服务端</strong>（4 函数）</p>
+<table><thead><tr><th>签名</th><th>说明</th></tr></thead><tbody><tr><td><code>启动(端口=8000, 处理函数=空, 最多请求数=0)</code></td><td><strong>阻塞</strong>收请求；最多请求数=0 无限，&gt;0 达标自动退出（无人值守收尾的关键）</td></tr><tr><td><code>构造响应(状态=200, 正文=&#x27;&#x27;, 内容类型=&#x27;text/plain; charset=utf-8&#x27;, 头=空)</code></td><td>纯函数拼响应</td></tr><tr><td><code>解析请求(请求文本)</code></td><td>纯函数解析原始请求</td></tr><tr><td><code>空闲端口()</code></td><td>向系统要一个空闲端口号</td></tr></tbody></table>
+<p><strong>窗口</strong>（25 函数，全量见 <code>m0/evidence/关键模块doc.md</code>；要点）</p>
+<table><thead><tr><th>签名</th><th>说明</th></tr></thead><tbody><tr><td><code>打开(选项)</code></td><td>返回句柄（整数）；选项键实测见附表 C</td></tr><tr><td><code>等(句柄=空)</code></td><td><strong>阻塞到关窗</strong>；空=等所有窗口</td></tr><tr><td><code>关闭(句柄=空) / 全部关闭() / 在运行(句柄)</code></td><td>生命周期</td></tr><tr><td><code>设大小(宽,高,句柄=空) / 设位置(x,y,句柄=空) / 读几何(句柄=空) / 居中 / 最大化 / 最小化 / 设全屏(开,…) / 设置顶(开,…)</code></td><td>几何（Rust 宿主+原生窗口）</td></tr><tr><td><code>设菜单(定义,…) / 设右键菜单 / 设托盘(选项) / 关托盘() / 单实例(名) / 选文件(选项=空) / 存文件(选项=空)</code></td><td>M175 桌面集成</td></tr><tr><td><code>进度(比例,句柄=空) / 提示(标题,内容,句柄=空)</code></td><td>任务栏进度/托盘气泡（Windows Rust 宿主）</td></tr><tr><td><code>设标题(新标题,句柄=空)</code></td><td>文档注明「这个宿主做不到」（M174 如实报错）——但打开时传「标题」键不报错（是否生效待 0-2 核）</td></tr><tr><td><code>设图标(路径,…) / 当(事件,函数)</code></td><td>图标；<code>当</code> 只在页面 wasm 有意义</td></tr></tbody></table>
+<p><strong>网络</strong>（6 函数）</p>
+<table><thead><tr><th>签名</th><th>说明</th></tr></thead><tbody><tr><td><code>获取(网址, 超时=…, 请求头=空)</code></td><td>GET 文本</td></tr><tr><td><code>获取JSON(网址, 超时=…, 请求头=空)</code></td><td>GET 解析为列表/字典</td></tr><tr><td><code>获取详情(网址, 超时=…, 请求头=空)</code></td><td>状态码/头/正文，非 2xx 不报错</td></tr><tr><td><code>提交(网址, 数据=&#x27;&#x27;, 超时=…, 请求头=空)</code></td><td>POST 表单文本</td></tr><tr><td><code>提交JSON(网址, 对象, 超时=…, 请求头=空)</code></td><td>POST JSON，返回响应文本</td></tr><tr><td><code>下载(网址, 路径, 超时=…, 请求头=空)</code></td><td>GET 原始字节写文件，返回字节数</td></tr></tbody></table>
+<p>注：spec 里超时默认值印作 <code>…</code>（未展开），实测钉死见附表 D。</p>
+<p><strong>压缩</strong>（7 函数）</p>
+<table><thead><tr><th>签名</th><th>说明</th></tr></thead><tbody><tr><td><code>打包(zip路径)</code> / <code>打包确定(zip路径, 来源, 基础=&#x27;&#x27;)</code></td><td>打 zip；后者字节级可复现</td></tr><tr><td><code>解压(zip路径, 目标目录=&#x27;&#x27;)</code></td><td>默认解到当前目录，返回目录</td></tr><tr><td><code>列出内容(zip路径)</code> / <code>解压成员(zip路径, 成员名)</code></td><td>条目列表 / 单成员字节</td></tr><tr><td><code>压缩文件(gz路径, 内容)</code> / <code>解压文件(gz路径)</code></td><td>gz 单文件</td></tr></tbody></table>
+<h3>附表 B：HTTP 处理函数入参形态（探针实测）</h3>
+<p><code>m0/探针HTTP.jsh</code> 起服务（最多请求数=1），Node fetch POST <code>/rpc?x=1</code> 带自定义头。处理函数收到<strong>已解析字典</strong>（不是原始文本）：</p>
+<pre><code>{&#x27;方法&#x27;: &#x27;POST&#x27;, &#x27;路径&#x27;: &#x27;/rpc&#x27;, &#x27;查询&#x27;: {&#x27;x&#x27;: &#x27;1&#x27;}, &#x27;版本&#x27;: &#x27;HTTP/1.1&#x27;,
+ &#x27;请求头&#x27;: {&#x27;host&#x27;: …, &#x27;content-type&#x27;: …, &#x27;x-test&#x27;: &#x27;abc&#x27;, …}, &#x27;正文&#x27;: &#x27;hello=1&#x27;}</code></pre>
+<p>请求头键为小写。达标后服务自动退出（打印「服务已退出」）。证据：<code>m0/evidence/探针HTTP.out.txt</code>。</p>
+<h3>附表 C：窗口.打开 选项键（探针实测）</h3>
+<table><thead><tr><th>键</th><th>类型</th><th>实测行为</th></tr></thead><tbody><tr><td><code>页面</code></td><td>文本</td><td><strong>本地 HTML 文件路径</strong>；<code>about:blank</code> 报「找不到页面」；非文本报「要传文本」</td></tr><tr><td><code>服务</code></td><td>文本</td><td><strong>URL</strong>（<code>http://127.0.0.1:…/</code> 成功开窗）；传端口号文本报 WebView2 参数错误</td></tr><tr><td><code>标题</code> / <code>宽</code> / <code>高</code></td><td>—</td><td>与页面同传不报错（生效性 0-2 用读几何核）</td></tr><tr><td>缺省 <code>{}</code></td><td>—</td><td>报「要指定『页面』或『服务』」</td></tr></tbody></table>
+<p>「页面」与「服务」二选一。证据：<code>m0/探针窗口.jsh</code>、<code>m0/探针窗口2.jsh</code>、<code>m0/探针窗口3.jsh</code> 及对应 evidence 输出。</p>
+<h3>附表 D：超时行为实测（O-4 钉死）</h3>
+<p><code>m0/探针超时.jsh</code> + <code>m0/helpers/slow-server.js</code>（15s 后才应答）：</p>
+<table><thead><tr><th>调用</th><th>结果</th><th>墙钟耗时</th></tr></thead><tbody><tr><td><code>网络.获取(慢URL)</code> 默认</td><td>抛「请求超时」</td><td><strong>12.008s</strong></td></tr><tr><td><code>网络.获取(慢URL, 2)</code></td><td>抛「请求超时」</td><td><strong>4.008s</strong></td></tr><tr><td><code>网络.获取(慢URL, 30)</code></td><td>成功</td><td>15.012s</td></tr><tr><td><code>系统.执行详细(&quot;ping -n 6 …&quot;, 1)</code></td><td><strong>抛 E2000「命令执行超过 1 秒，已终止」</strong>（子进程被杀，异常而非返回值）</td><td>~1s</td></tr></tbody></table>
+<p>结论：</p>
+<ul><li>网络默认超时名义 10s，<strong>实测墙钟 ≈ 超时值 + 2s</strong>（10→12.0、2→4.0，稳定 +2s，疑似连接/收响应两段或固定宽限；机制未深究，行为已钉死）。</li><li><code>执行详细</code> 超时<strong>抛运行期异常 E2000 并终止子进程</strong>，不是返回错误字典；<strong>无取消 API</strong>。长命令（构建/下载）必须显式传大超时，且用 尝试/捕获 兜底。</li><li><code>时间.高精度时间()</code> 返回秒（浮点），可作计时基准。</li></ul>
+<p>证据：<code>m0/evidence/探针超时.out.txt</code>。</p>
+<h3>结论</h3>
+<p><strong>可行</strong>。签名全量入库；三处文档未展开的细节（处理函数入参、窗口选项、超时语义）已实测钉死。O-4 可关闭（回填语言记录）。</p>
+<hr>
+<h2>0-2 窗口 + Monaco 最小壳 —— 可行（但单进程撞墙，需双进程变通）</h2>
+<h3>撞墙与变通（重要架构发现）</h3>
+<p><strong>单进程 <code>窗口.打开</code> + <code>HTTP服务端.启动</code> 不可行</strong>：<code>启动</code> 的阻塞 accept 循环饿死 WebView 消息泵。实测 jishi 窗口进程 <code>Responding=False</code>，窗口永不渲染、页面零请求（<code>m0/evidence/壳4.out.txt</code>、<code>winlist6.txt</code>）。对照探针 <code>窗口.打开</code>+<code>时间.睡眠</code> 则正常渲染（<code>screen-ascii.png</code>/<code>screen-chinese.png</code>），证明是 accept 阻塞所致，非中文路径问题（中文路径页面渲染正常）。</p>
+<p><strong>变通（已验证）</strong>：拆成两个 jishi 进程——<code>m0/壳服务.jsh</code>（只跑 HTTP 服务）+ <code>m0/壳窗.jsh</code>（只开窗并 <code>窗口.等</code> 泵消息）。窗口用 <code>服务=&quot;http://127.0.0.1:18780/&quot;</code> 直开（服务先起）。<strong>file:// 页无法 fetch/导航到 http</strong>（boot 页 img/fetch 均失败，<code>screen-two.png</code>），故必须 <code>服务</code> 直开、不能 <code>页面</code> 引导。双进程全链路跑通、自动收尾、进程清零（<code>run-meta.json</code> afterKill=0）。</p>
+<blockquote>结论：D1/D2「单进程宿主+窗口+HTTP」需改为「服务进程 + 窗口进程」或等 L-2/L-3。此为 M0 最重要架构修正。</blockquote>
+<h3>做法</h3>
+<ul><li>Monaco 0.57.0 经 <code>npm pack</code> 下载（tgz 18,572,937 字节），解出 <code>min/vs</code>（25,564,261 字节）本地伺服，不走 CDN。</li><li><code>m0/web/index.html</code>+<code>app.js</code>：Monaco 最小壳，载入中文样例，<code>type</code> 命令注入汉字，canvas 测宽。</li><li><code>m0/helpers/run-壳.js</code> 无人值守：起 sidecar+服务+窗口，等 ready/done，采样内存，taskkill /T 清树。</li></ul>
+<h3>实测数字</h3>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>冷启动（spawn→页面 Monaco 就绪）</td><td><strong>2316 ms</strong></td></tr><tr><td>页面侧 require→editor.create</td><td>223 ms</td></tr><tr><td>窗口.打开 返回耗时</td><td>~0.57 s</td></tr><tr><td>常驻内存·服务进程 jishi</td><td>~10.8 MB</td></tr><tr><td>常驻内存·窗口进程树（jishi+6×WebView2）</td><td>~465–488 MB</td></tr><tr><td>合计</td><td>~475–499 MB</td></tr><tr><td>窗口几何（宽/高键生效）</td><td>1100×760（读几何核实）</td></tr><tr><td>汉字注入（type 命令）</td><td>typedOk=真</td></tr><tr><td>汉字显示宽度比（中/m，Consolas 14px）</td><td>14 / 7.70 ≈ <strong>1.82</strong>（≈2，正确）</td></tr><tr><td>编辑器首行渲染</td><td>「汉字输入测试：磐石IDE」（<code>monaco-cjk.png</code>）</td></tr></tbody></table>
+<h3>结论</h3>
+<p><strong>可行</strong>（双进程变通）。Monaco 可输入、汉字显示宽度正常；冷启动 2.3s、常驻 ~0.5GB（WebView2 占大头）。单进程消息泵饿死是真实撞墙，已记录并给出变通。证据：<code>m0/壳服务.jsh</code>、<code>m0/壳窗.jsh</code>、<code>m0/web/</code>、<code>m0/evidence/run-meta.json</code>、<code>results.json</code>、<code>monaco-cjk.png</code>。</p>
+<hr>
+<h2>0-3 RPC 往返 / 事件轮询 / 并发 —— 可行（串行+饿死实锤）</h2>
+<h3>做法</h3>
+<p>页面 <code>fetch POST /rpc</code> 60 次 echo，<code>performance.now</code> 计 p50/p95；<code>/events</code> 100ms 短轮询收 10 个压入事件；两个 <code>/slow</code>（各睡 2s）并发 + 期间轮询，测串行/并行与饿死。结果 POST 回宿主落盘 <code>results.json</code>。</p>
+<h3>实测数字</h3>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>RPC p50 / p95（n=60）</td><td><strong>3.4 / 4.9 ms</strong>（目标 p95&lt;50ms，达标）</td></tr><tr><td>RPC min/mean/max</td><td>2.6 / 3.64 / 6.7 ms</td></tr><tr><td>事件 压入/收到</td><td>10 / 10</td></tr><tr><td>事件最大投递延迟</td><td>113.8 ms（≈轮询周期 100ms）</td></tr><tr><td>两慢请求总墙钟</td><td>4018 ms ≈ 2+2（<strong>串行</strong>）</td></tr><tr><td>s1 起/止、s2 起/止</td><td>2.41/4.41、4.42/6.42（s2 在 s1 结束后才开始）</td></tr><tr><td>慢请求期间 /events 单次耗时</td><td>~1900 ms（<strong>被饿死</strong>，正常 ~4ms）</td></tr></tbody></table>
+<h3>结论</h3>
+<p><strong>可行</strong>但确认 O-3：服务端<strong>串行 accept</strong>，慢请求（构建）<strong>饿死轮询</strong>。RPC 延迟极低（p95 4.9ms）；短轮询事件通道可用（延迟≈周期）。<strong>串行饿死成立 ⇒ L-3 优先级升 P0</strong>。证据：<code>m0/evidence/results.json</code>、<code>slowlog.json</code>。</p>
+<hr>
+<h2>0-5 HTTP 处理函数健壮性 —— 可行</h2>
+<h3>做法</h3>
+<p>处理函数内做 文件 IO（原子写+读回）+ 子进程（<code>cmd /c echo</code>）+ 网络（GET sidecar）；故意 <code>抛出 运行期错误</code> 验证 500 后服务继续；另测处理函数自调本服务（重入）。</p>
+<h3>实测数字</h3>
+<table><thead><tr><th>项</th><th>结果</th></tr></thead><tbody><tr><td>重活（文件+子进程+网络）</td><td>200；文件读回「重活内容 120」；子进程退出码 0；网络「sidecar-ok」</td></tr><tr><td>子进程输出</td><td><code>heavy-ok&quot;\r\n</code>（<strong>cmd /c 多一个引号</strong>，O-1 复现）</td></tr><tr><td>故意抛错</td><td>500「E2000 运行期错误（故意炸一下）」</td></tr><tr><td>抛错后下一请求</td><td>200（<strong>服务不崩</strong>，规格承诺复核成立）</td></tr><tr><td>处理函数自调本服务</td><td>500（单线程重入死锁→超时，<strong>不可重入</strong>）</td></tr></tbody></table>
+<h3>结论</h3>
+<p><strong>可行</strong>。处理函数内文件/子进程/网络全通；错请求 500、后续正常。两个边界：cmd /c 引号坑（O-1）、不可自调（单线程）。证据：<code>m0/evidence/results.json</code>（robust 字段）。</p>
+<hr>
+<h2>0-4 引号矩阵 / micc 发行与 CLI —— 可行（验收补测，Qoder 主会话）</h2>
+<blockquote>0-4/0-6/0-7/0-8 原运行未及完成（额度尾段中断），由主会话补测闭环；证据在 <code>m0/验收/</code>。</blockquote>
+<h3>引号矩阵（<code>m0/验收/引号矩阵.jsh</code> 实测）</h3>
+<table><thead><tr><th>形态</th><th>结果</th><th>定性</th></tr></thead><tbody><tr><td><code>cmd /c echo hello</code></td><td><code>hello&quot;\r\n</code></td><td>多尾引号</td></tr><tr><td><code>cmd /c echo 你好</code></td><td>GBK 乱码 + 尾引号</td><td>输出按 OEM/GBK 编码，宿主按 UTF-8 解码</td></tr><tr><td><code>cmd /c echo a b</code></td><td><code>a b&quot;\r\n</code></td><td>空格保留、尾引号仍在</td></tr><tr><td><code>cmd /c echo &quot;q&quot;</code>（转义传入）</td><td><code>\&quot;q\&quot;\r\n</code></td><td>反斜杠原样保留</td></tr><tr><td><strong>直接 exe</strong>（<code>jishi --version</code>）</td><td><code>基石 jishi 0.3.4\n</code></td><td><strong>干净：UTF-8、无杂字符</strong></td></tr><tr><td><code>powershell -Command &quot;Write-Output hello&quot;</code></td><td>回显命令文本本身</td><td>嵌套引号被宿主包裹破坏，命令被当字符串字面量</td></tr><tr><td><code>powershell -Command &quot;Write-Output 你好&quot;</code></td><td>回显 + 乱码</td><td>同上</td></tr><tr><td><code>powershell -EncodedCommand &lt;base64 UTF-16LE&gt;</code>（内嵌 UTF8 设置 + ProgressPreference 静音）</td><td><code>你好\r\n</code>，错误流空</td><td><strong>干净，PS 包装标准配方</strong></td></tr></tbody></table>
+<p><strong>Windows 命令包装规范（入工程约定）</strong>：① 工具调用优先直接 exe + 单串参数（无嵌套引号时）；② 需要 PS 时用 <code>-EncodedCommand</code>（编码模块 base64 + UTF-16LE，载荷内先设 <code>[Console]::OutputEncoding=UTF8</code> 与 <code>$ProgressPreference=&#x27;SilentlyContinue&#x27;</code>）或 <code>-File</code> 脚本；③ 禁用 <code>cmd /c</code> 与裸 <code>-Command</code> 嵌套引号形态。语言层期望见 L-11（argv 参数列表形态）。</p>
+<h3>micc 发行与 CLI（curl 下载 release 资产实测）</h3>
+<ul><li>micc.exe 1,197,065 字节，与 GitHub release 资产一致；<code>--help</code> 全量入 <code>m0/验收/</code> 会话记录。</li><li><strong>纠正路径图假设</strong>：<code>micc install</code> 是<strong>包管理</strong>（从索引装砾包，带签名校验），<strong>不是固件/运行时布置</strong>。固件与运行时源码需另取：砾仓库 tag zip 的 <code>runtime/</code> + <code>firmware/</code>，或上游离线绿色包（约 2GB）。M3 板卡注册表按此设计。</li><li>发现 <code>--strict-type</code> 开关：类型检查 opt-in，IDE 构建默认开启（回应 G-3「类型标注默认不检查」）。</li><li>调试映射齐全：<code>--line-of / --lines-of / --locals-of / --line-table / --debug-dump / --symbols</code>，M2 砾诊断与断点映射直接可用。</li></ul>
+<p>结论：<strong>可行</strong>。证据：<code>m0/验收/引号矩阵.jsh</code>、<code>m0/验收/micc.exe</code>。</p>
+<hr>
+<h2>0-6 下载 / 校验 / 解压管线 —— 可行（验收补测）</h2>
+<p><code>m0/验收/下载管线.jsh</code> 实测：</p>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>网络.下载 langcard.md</td><td>60,774 字节（= release 资产大小，字节忠实）</td></tr><tr><td>sha256</td><td><code>45445610d045e89fbc2e5a1b2ccda3e66cd3db39e346930d501ad960d93c10c7</code></td></tr><tr><td>追加一字节后哈希变化</td><td><strong>篡改检出: 真</strong></td></tr><tr><td>zip 往返（压缩.打包 → 解压 → 读字节比对，1,197,065 字节二进制）</td><td><strong>字节一致: 真</strong></td></tr></tbody></table>
+<p>边界与观察：① <code>压缩.打包</code> 实参为 (zip路径, 来源…)，langspec sig 字段未印全第二参（签名以实测为准）；<code>打包确定</code> 的来源须目录或列表，单文件用 <code>打包</code>。② GitHub 下载出现间歇超时（60s 超时抛 E2000；同 URL 早前两次成功）⇒ <strong>M3 下载器必须重试退避 + 镜像候选</strong>，记 O-6。③ 脚本复用被篡改文件会污染后续哈希（60,775 一度误报），验收时已甄别：非语言问题。</p>
+<p>结论：<strong>可行</strong>。证据：<code>m0/验收/下载管线.jsh</code>、<code>m0/验收/langcard.md</code>、<code>m0/验收/card.zip</code>、<code>m0/验收/unzipped/</code>。</p>
+<hr>
+<h2>0-7 三个变通 PoC —— ①② 可行，③ 待板验证（验收补测）</h2>
+<h3>① Node stdio↔TCP 中继驱动 jishi lsp —— PASS</h3>
+<p><code>m0/验收/relay.js</code>（~20 行字节管道）+ <code>m0/验收/lsp探针.js</code>（LSP 分帧客户端）： <code>INIT_OK ms=27</code>，返回 11 项能力（textDocumentSync/completion/hover/definition/documentSymbol/formatting/rename/codeAction/signatureHelp/workspaceSymbol/semanticTokens），<code>SHUTDOWN_OK</code>，<code>RELAY_LSP_PASS</code>。 <strong>意义：M2 完整语言服务（补全/悬停/跳转/格式化/快速修复）现在就能接，不必等 L-1。</strong> DAP 同构可推（未测，M2 首项）。</p>
+<h3>② 异步构建（分离进程 + 文件轮询）—— PASS（真分离）</h3>
+<p>迭代三轮钉死机制：</p>
+<ol><li><code>Start-Process -RedirectStandardOutput 相对路径</code>：文件不生成（路径解析坑）；</li><li>绝对路径 + 补 stderr 重定向：文件生成（<strong>GBK 编码</strong>），但经 jishi 调用时 <code>执行详细</code> 仍等孙进程退出（8.4s）——<strong>孙进程继承 jishi 的 stdout 管道句柄</strong>（句柄继承泄漏）；</li><li><strong>WMI <code>Win32_Process.Create</code> 完全分离</strong>（<code>m0/验收/异步起WMI.ps1</code>，纯 ASCII 源码、路径运行时由 <code>$PSScriptRoot</code> 算）：起耗时 <strong>0.71s</strong>，轮询 1.2s 读到输出（ping 仍在跑），<code>ASYNC_BUILD_PASS</code>。</li></ol>
+<p><strong>异步配方（入工程约定）</strong>：jishi → PS <code>-File</code>（ASCII 源码或带 BOM）→ <code>Invoke-CimMethod Win32_Process Create</code>（<code>cmd /c 工具 &gt; out 2&gt; err</code>）→ jishi 轮询输出文件（编码感知：GBK/UTF-16 用十六进制匹配 ASCII 标记）。 另钉死：<strong>PS 5.1 读无 BOM 的 UTF-8 .ps1 按 GBK</strong>——脚本内中文路径变乱码致重定向静默失败；加 BOM 即愈（对照实验证实）。helpers 所有 .ps1 一律带 BOM 或纯 ASCII 源码。</p>
+<h3>③ 串口助手 —— 待板验证</h3>
+<p><code>m0/helpers/capture.ps1</code>（原运行产出）为 System.IO.Ports 读行脚本；无开发板/虚拟串口对，逻辑未真跑。M3 接板后首验。</p>
+<p>结论：①② <strong>可行</strong>，③ <strong>待板验证</strong>。证据：<code>m0/验收/relay.js</code>、<code>lsp探针.js</code>、<code>异步起WMI.ps1</code>、<code>异步构建.jsh</code>、<code>m0/helpers/capture.ps1</code>。</p>
+<hr>
+<h2>0-8 AI 通道与语言卡尺寸 —— 可行（mock 验收补测 + 尺寸原运行）</h2>
+<ul><li><strong>mock 端到端</strong>：<code>m0/验收/mockAI服务.jsh</code>（jishi HTTP服务端 模拟 /v1/chat/completions）+ <code>mockAI客户端.jsh</code>（网络.提交JSON）→ <code>模型回复: 你好，我是 mock 模型。磐石 AI 通道已通。</code> <code>AI_MOCK_PASS</code>。基石↔基石 JSON _roundtrip 全通，M4 非流式通道成立。</li><li>语言卡尺寸：基石 <code>--ai-card</code> 全量 <strong>68,856 字节</strong>（<code>m0/evidence/ai-card-full.md</code>）；模块分片 <code>--ai-card 文本</code> <strong>10,904 字节</strong>（<code>m0/evidence/ai-card-slice-文本.md</code>）；砾 release langcard.md <strong>60,774 字节</strong>。<strong>观察 O-7</strong>：<code>--ai-card --统计</code> 实测仍输出全量卡（与规格 §7.19 描述不符，<code>m0/evidence/ai-card-stats2.txt</code> 字节数=全量），尺寸以字节实测为准；M4 上下文策略用模块分片。</li></ul>
+<ul><li>观察：原运行经 PS 工具传中文 flag <code>--统计</code> 被乱码化失效（O-2 实证）；主会话经 bash 直传 UTF-8 参数正常 ⇒ CLI 中文参数走 bash/直接 exe 形态可靠。</li></ul>
+<p>结论：<strong>可行</strong>。</p>
+<hr>
+<h2>验收审计（Qoder 主会话，2026-11-17）</h2>
+<ul><li><strong>命令审计</strong>：原运行 53 条 PowerShell 命令逐条过目——全部限于 m0/ 与临时目录；网络仅 npm pack monaco-editor；删除仅自产临时文件；无系统安装/注册表/环境变量改动。<strong>约束遵守 ✅</strong></li><li><strong>数据复核</strong>：results.json / run-meta.json 原始数据与报告数字逐项一致（p50 3.4 / p95 4.9 / 慢请求 4018ms / 轮询饿死 1900ms / 冷启动 2316ms / 内存 475–499MB / afterKill=0）；O-1 独立复现 ✅</li><li><strong>视觉复核</strong>：<code>monaco-cjk.png</code> 真窗口 + Monaco 中文渲染属实 ✅</li><li><strong>缺口补齐</strong>：0-4/0-6/0-7/0-8 由主会话补测闭环（本节以上）；语言记录回填由主会话完成。</li></ul>
+<h2>M0 收口结论与架构修正</h2>
+<ol><li><strong>双进程壳</strong>（服务进程 + 窗口进程）取代单进程宿主假设——原运行最重要发现，路径图 D1/D2 已修正。</li><li><strong>串行饿死实锤 ⇒ L-3 升 P0</strong>；构建/下载走 0-7② 异步配方缓解，根治等语言升级。</li><li><strong>LSP 中继已验证 ⇒ M2 完整版语言服务解锁</strong>（不等 L-1）；L-1 落地后拆中继。</li><li><strong>PS 包装三坑入规范</strong>：无 BOM UTF-8 脚本按 GBK 读、孙进程句柄继承、重定向 GBK 编码；配方见 0-4/0-7。</li><li><strong>micc install = 包管理</strong>；固件/运行时取仓库 tag zip 或离线包；<code>--strict-type</code> 默认开。</li><li><strong>下载器要重试退避</strong>（GitHub 间歇超时实测）。</li><li>M0 八项全部闭环：可行 ×7、待板验证 ×1（串口真机）。<strong>M1 开工条件满足。</strong></li></ol>
+</main>
+<footer>磐石 IDE · 文档由「站点」模块在 IDE 内即时生成 · 基石 0.3.9</footer>
+</body>
+</html>

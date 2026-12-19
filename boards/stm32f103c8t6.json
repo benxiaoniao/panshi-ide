@@ -1,0 +1,24 @@
+{
+  "板卡": "stm32f103c8t6",
+  "名": "STM32F103C8T6（Blue Pill）",
+  "芯片": "STM32F103C8T6",
+  "内核": "cortex-m3",
+  "闪存": "64KB",
+  "内存": "20KB",
+  "串口": { "调试口": "USART1(PA9/PA10)", "默认波特率": 115200 },
+  "指示灯": { "脚": "PC13", "低电平亮": true },
+  "砾仓库板卡参数": "f103",
+  "工具链": {
+    "micc": "由砾仓库源码 cargo build（build-firmware.ps1 第 1/6 步，编译器与运行时天然对齐）",
+    "arm_gcc": "xPack GNU Arm Embedded 13.3.1-1.1（20240614），缓存位置 %LOCALAPPDATA%\\jishi\\toolchains\\arm-none-eabi",
+    "主机gcc": "MinGW-W64 16.1.0 ucrt（手动放置，仅主机侧验证用，构建固件不需要）"
+  },
+  "烧录": {
+    "工具": "STM32CubeProgrammer CLI（STM32CubeIDE 捆绑版可用）",
+    "探测命令": "-c port=SWD mode=UR -q",
+    "烧录命令": "-c port=SWD mode=UR -d {bin} 0x08000000 -v -rst",
+    "边界": "UART 引导烧录（BOOT0=1 + 串口）未实现——需要时上游先落，IDE 不假装支持"
+  },
+  "驱动": ["ST-Link USB 驱动（烧录）", "CH340 驱动（串口监视）"],
+  "观测": "板级 main.c 自带 IPC 演示：上电后经 USART1 持续打印 [同步] 收到 seq=… 栈峰值=… 队列余量=…（约 10Hz），串口监视器可直接看到"
+}

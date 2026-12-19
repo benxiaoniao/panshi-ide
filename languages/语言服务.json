@@ -1,0 +1,78 @@
+{
+  "版本": 1,
+  "说明": "磐石 IDE 语言服务注册表：接一门语言 = 加一条，宿主与前端零改动。命令[0] 可以是 PATH 里的名字，也可以是绝对路径；初始化 会合并进 LSP initialize 的 params；根标记 用来从文件往上找工程根（rust-analyzer 必须有 Cargo.toml 才认文件）。",
+  "语言": [
+    {
+      "名": "基石",
+      "id": "jishi",
+      "后缀": [".jsh"],
+      "命令": ["jishi", "lsp"],
+      "根标记": [],
+      "预热": true,
+      "提示": "随 jishi 安装自带（jishi lsp）"
+    },
+    {
+      "名": "Rust",
+      "id": "rust",
+      "后缀": [".rs"],
+      "命令": ["rust-analyzer"],
+      "根标记": ["Cargo.toml"],
+      "预热": 2,
+      "提示": "rustup component add rust-analyzer"
+    },
+    {
+      "名": "Python",
+      "id": "python",
+      "后缀": [".py"],
+      "命令": ["pyright-langserver", "--stdio"],
+      "根标记": ["pyproject.toml", "setup.py", "requirements.txt"],
+      "预热": true,
+      "提示": "pip install pyright"
+    },
+    {
+      "名": "TypeScript",
+      "id": "typescript",
+      "后缀": [".ts", ".tsx"],
+      "命令": ["typescript-language-server", "--stdio"],
+      "根标记": ["tsconfig.json", "package.json"],
+      "预热": false,
+      "提示": "npm i -g typescript typescript-language-server"
+    },
+    {
+      "名": "JavaScript",
+      "id": "javascript",
+      "后缀": [".js", ".jsx", ".mjs"],
+      "命令": ["typescript-language-server", "--stdio"],
+      "根标记": ["jsconfig.json", "package.json"],
+      "预热": false,
+      "提示": "npm i -g typescript typescript-language-server"
+    },
+    {
+      "名": "JSON",
+      "id": "json",
+      "后缀": [".json"],
+      "命令": ["vscode-json-language-server", "--stdio"],
+      "根标记": ["package.json"],
+      "预热": false,
+      "提示": "npm i -g vscode-langservers-extracted"
+    },
+    {
+      "名": "C/C++",
+      "id": "cpp",
+      "后缀": [".c", ".h", ".cpp", ".hpp"],
+      "命令": ["clangd"],
+      "根标记": ["compile_commands.json", "CMakeLists.txt"],
+      "预热": false,
+      "提示": "装 LLVM 后把 clangd 放进 PATH"
+    },
+    {
+      "名": "Go",
+      "id": "go",
+      "后缀": [".go"],
+      "命令": ["gopls"],
+      "根标记": ["go.mod"],
+      "预热": true,
+      "提示": "go install golang.org/x/tools/gopls@latest"
+    }
+  ]
+}

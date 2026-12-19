@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>V1 单进程壳验证</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; margin: 24px; background: #f6f7f9; }
+  h1 { font-size: 20px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px 16px; margin: 10px 0; }
+  .ok { color: #0a7d32; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>V1 单进程壳验证（L-2 / L-3 / L-10）</h1>
+<div class="card" id="rpc状态">RPC：还没发</div>
+<div class="card" id="推送们">宿主推送：还没收到</div>
+<script>
+const 收到推送 = [];
+window.__jishiWin = function (事件, 参数) {
+  if (事件 === "调用") {
+    const 单 = JSON.parse(参数);
+    收到推送.push(单);
+    document.getElementById("推送们").textContent = "宿主推送（" + 收到推送.length + " 条）：" + JSON.stringify(收到推送);
+    fetch("/rpc", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ method: "page.report", params: { 类型: "推送回执", 函数: 单.函数, 载荷: 单.载荷 } })
+    });
+  }
+};
+fetch("/rpc", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ method: "page.report", params: { 类型: "hello", ua: navigator.userAgent } })
+}).then(function () {
+  document.getElementById("rpc状态").textContent = "RPC：OK";
+  document.getElementById("rpc状态").className = "card ok";
+});
+// 告诉宿主：页面事件处理函数登记好了（排队中的宿主事件会在此刻补发）
+if (window.ipc && window.ipc.postMessage) {
+  window.ipc.postMessage(JSON.stringify({ op: "宿主事件就绪" }));
+}
+</script>
+</body>
+</html>

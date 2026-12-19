@@ -1,0 +1,24 @@
+{
+  "板卡": "gd32f407",
+  "名": "GD32F407VET6（骨架板）",
+  "芯片": "GD32F407VET6",
+  "内核": "cortex-m4f",
+  "闪存": "512KB",
+  "内存": "192KB",
+  "串口": { "调试口": "USART0(PA9=TX/PA10=RX)", "默认波特率": 115200 },
+  "指示灯": { "脚": "PA0", "低电平亮": false },
+  "砾仓库板卡参数": "gd32f407",
+  "工具链": {
+    "micc": "由砾仓库源码 cargo build（与运行时天然对齐）",
+    "arm_gcc": "xPack GNU Arm Embedded（与 f103 共用缓存 %LOCALAPPDATA%\\jishi\\toolchains\\arm-none-eabi）"
+  },
+  "烧录": {
+    "工具": "STM32CubeProgrammer CLI（ST-Link，GD32 与 STM32 的 SWD 协议兼容）",
+    "探测命令": "-c port=SWD mode=UR -q",
+    "烧录命令": "-c port=SWD mode=UR -d {bin} 0x08000000 -v -rst",
+    "边界": "砾侧是 LI043 骨架：未启 PLL（HSI 16MHz）、外设只做 VM 所需最小集；烧录链路本机无板可验，属未实测"
+  },
+  "驱动": ["ST-Link USB 驱动（烧录）", "USB 转串口驱动（串口监视）"],
+  "观测": "板级 main.c 走 port_log，USART0 直接打印；具体演示内容以上游 boards/gd32f407/main.c 为准",
+  "状态": "骨架（砾 LI043）：注册表与构建参数已接，板级实测待硬件"
+}

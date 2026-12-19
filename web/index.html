@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>磐石 IDE</title>
+<link rel="icon" href="icon.png">
+<script>
+// M7-3：错误陷阱 + 推送入口都放在最前面：
+//  · 错误陷阱：app.js 还没跑就报错（比如 Monaco loader 没加载）也能进宿主日志；
+//  · __jishiWin：0.4.0 宿主在「页面导航完成」时探测 window.__jishiWin 在不在，
+//    定义晚了（原先在 app.js 中后段）会被当成「没登记处理函数」，之后 窗口.调用页面 一直排队。
+//    这里先占位，app.js 跑起来后把真正的分发器挂到 window.__jishiWinReady 上。
+window.addEventListener('error', function (ev) {
+  try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'page.错误', params: { 消息: String(ev.message), 源: String(ev.filename), 行: ev.lineno || 0 } }) }); } catch (e) {}
+});
+window.__推送确认过 = false;
+window.__jishiWin = function (ev, payload) {
+  if (window.__jishiWinReady) { window.__jishiWinReady(ev, payload); return; }
+  if (ev === '推送' && !window.__推送确认过) {
+    window.__推送确认过 = true;
+    try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'events.唤醒确认', params: {} }) }); } catch (e) {}
+  }
+};
+try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'page.就绪', params: { 推送: false, 版本: 'inline' } }) }); } catch (e) {}
+</script>
+<link rel="stylesheet" href="style.css?v=0.7.0.8">
+</head>
+<body>
+<div id="toolbar">
+  <span id="logo">磐石 IDE</span>
+  <button id="btn-run" title="运行当前文件 (F5)">运行</button>
+  <button id="btn-debug" title="调试当前文件 (F6)">调试</button>
+  <button id="btn-save" title="保存 (Ctrl+S)">保存</button>
+  <button id="btn-palette" title="命令面板 (Ctrl+Shift+P)">命令</button>
+  <button id="btn-settings" title="设置">设置</button>
+  <span id="proj"></span>
+  <button id="btn-ai-toggle" title="AI 助手">AI</button>
+  <button id="btn-quit" title="退出 IDE">退出</button>
+</div>
+<div id="debug-bar" class="hidden">
+  <button id="btn-dbg-continue" title="继续 (F5 已被运行占用，点这里或用命令面板)">继续</button>
+  <button id="btn-dbg-step" title="单步跳过 (F10)">跳过</button>
+  <button id="btn-dbg-stepin" title="单步进入 (F11)">进入</button>
+  <button id="btn-dbg-stepout" title="单步跳出 (Shift+F11)">跳出</button>
+  <button id="btn-dbg-stop" title="停止调试 (Shift+F5)">停止</button>
+  <span id="dbg-pos"></span>
+</div>
+<div id="body">
+  <div id="sidebar">
+    <div id="side-head">资源管理器 <button id="btn-refresh" title="刷新文件树">刷新</button></div>
+    <div id="tree"></div>
+  </div>
+  <div id="main">
+    <div id="tabs"></div>
+    <div id="editor"></div>
+    <div id="welcome" class="hidden">
+      <div class="wel-box">
+        <div class="wel-title">磐石 IDE</div>
+        <div class="wel-sub" id="wel-ver"></div>
+        <div class="wel-quick">
+          <button id="btn-wel-docs">打开文档站</button>
+          <button id="btn-wel-palette">命令面板</button>
+        </div>
+        <div class="wel-newrow">
+          <input id="wel-new-name" placeholder="新文件名（建在工作区根目录，如 试验.jsh）">
+          <button id="btn-wel-new">新建文件</button>
+        </div>
+        <div class="wel-cols">
+          <div class="wel-col">
+            <div class="sec-title">最近打开</div>
+            <div id="wel-recent"></div>
+          </div>
+          <div class="wel-col">
+            <div class="sec-title">示例（复制到工作区并打开）</div>
+            <div id="wel-examples"></div>
+          </div>
+        </div>
+        <div class="wel-tips">Ctrl+Shift+P 命令 · Ctrl+P 找文件 · F5 运行 · F6 调试 · Ctrl+S 保存</div>
+      </div>
+    </div>
+    <div id="panel">
+      <div id="panel-tabs">
+        <button data-panel="out" class="on">输出</button>
+        <button data-panel="prob">问题</button>
+        <button data-panel="dbg">调试</button>
+        <button data-panel="test">测试</button>
+        <button data-panel="emb">嵌入式</button>
+        <span id="panel-title"></span>
+      </div>
+      <div id="panel-body"></div>
+      <div id="dbg-view" class="hidden">
+        <div id="dbg-console"></div>
+        <div id="dbg-eval-row"><input id="dbg-eval" placeholder="求值表达式，回车执行（停在断点上时）"></div>
+        <div class="sec-title">调用栈</div>
+        <div id="dbg-stack"></div>
+        <div class="sec-title">变量</div>
+        <div id="dbg-vars"></div>
+      </div>
+      <div id="test-view" class="hidden">
+        <div id="test-head"><button id="btn-test-run">运行测试</button><span id="test-sum"></span></div>
+        <div id="test-lines"></div>
+        <div id="test-tree"></div>
+      </div>
+      <div id="emb-view" class="hidden">
+        <div id="emb-left">
+          <div class="sec-title">板卡 <select id="emb-board-sel"></select></div>
+          <div id="emb-board"></div>
+          <div id="emb-check">
+            <button id="btn-emb-check">环境体检</button> <button id="btn-emb-probe">探测板子</button>
+            <button id="btn-emb-export">导出体检报告</button>
+            <button id="btn-emb-build">构建固件</button> <button id="btn-emb-flash">烧录</button>
+          </div>
+          <div id="emb-drivers"></div>
+          <div id="emb-checkout"></div>
+          <div class="sec-title">示例工程（点击打开到工作区）</div>
+          <div id="emb-examples"></div>
+        </div>
+        <div id="emb-right">
+          <div class="sec-title">串口监视器</div>
+          <div id="emb-serial-bar">
+            <select id="serial-port"></select>
+            <select id="serial-baud"><option>9600</option><option selected>115200</option></select>
+            <button id="btn-serial-open">打开</button>
+            <button id="btn-serial-close">关闭</button>
+            <span id="serial-state"></span>
+          </div>
+          <div id="serial-out"></div>
+          <div id="serial-tx-row"><input id="serial-tx" placeholder="发送到串口（回车）："><button id="btn-serial-send">发送</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="ai-drawer" class="hidden">
+  <div id="ai-head">
+    <span>AI 助手</span>
+    <span id="ai-model-tag"></span>
+    <button id="btn-ai-clear">清空对话</button>
+    <button id="btn-ai-close">×</button>
+  </div>
+  <div id="ai-msgs"></div>
+  <div id="ai-input-row">
+    <label id="ai-ctx-label"><input type="checkbox" id="ai-ctx" checked> 附当前文件</label>
+    <input id="ai-input" placeholder="问 AI（回车发送，Shift+回车换行）：">
+    <button id="btn-ai-send">发送</button>
+    <button id="btn-ai-stop" class="hidden">停止</button>
+  </div>
+</div>
+<div id="status">
+  <span id="st-path">未打开文件</span>
+  <span id="st-pos"></span>
+  <span id="st-run"></span>
+  <span id="st-lang">基石</span>
+</div>
+<div id="palette" class="overlay hidden">
+  <input id="palette-input" placeholder="输入命令或文件名…">
+  <div id="palette-list"></div>
+</div>
+<div id="settings" class="overlay hidden">
+  <div id="settings-box">
+    <h3>设置</h3>
+    <label>字体大小 <input id="set-font" type="number" min="8" max="32"></label>
+    <label>运行超时(秒) <input id="set-timeout" type="number" min="1" max="600"></label>
+    <h3>AI 端点</h3>
+    <label>API 地址 <input id="set-ai-url" style="width:190px"></label>
+    <label>模型 <input id="set-ai-model" style="width:190px"></label>
+    <label>API 密钥 <input id="set-ai-key" type="password" style="width:190px"></label>
+    <div><button id="set-save">保存设置</button> <button id="set-close">关闭</button></div>
+  </div>
+</div>
+<script src="vs/loader.js"></script>
+<script src="基石语法.js"></script>
+<script src="app.js?v=0.7.0.8"></script>
+</body>
+</html>

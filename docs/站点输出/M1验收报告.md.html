@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M1验收报告.md</title>
+<link rel="stylesheet" href="style.50de16b3.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">磐石 IDE</div>
+  <nav><a href="index.html">首页</a></nav>
+</header>
+<main>
+<h1>M1 工作台骨架 验收报告</h1>
+<blockquote>日期：2026-11-17。执行：Qoder 主会话（qwen code 额度尽后用户拍板本会话继续）。 判据对照路径图 M1；证据：<code>m0/evidence/m1-workbench-open.png</code>、原生截屏（会话）、<code>tests/rpc集成_test.jsh</code>、<code>/tmp/panshi-pack/_出/</code>。</blockquote>
+<h2>判据兑现</h2>
+<table><thead><tr><th>#</th><th>判据</th><th>结果</th></tr></thead><tbody><tr><td>1</td><td>样例工程「打开→编辑→保存→运行→看输出→看诊断」全 GUI</td><td>✅ 浏览器实测全链路 + 原生窗口渲染/退出闭环实测</td></tr><tr><td>2</td><td>冷启动/常驻内存/千行打开实测公布</td><td>✅ 见下表</td></tr><tr><td>3</td><td>安装包干净目录装好双击可用</td><td>⚠️ 部分：安装包已产（磐石IDE-0.1.0-windows-x64-setup.exe，27MB）；<strong>干净机器双击演练顺延 M5 发布站</strong>（本机非干净环境；JISHI_SETUP_AUTO 静默自动化未测）</td></tr><tr><td>4</td><td>中文路径工程 + ASCII 工具链组合</td><td>✅ 工作区全程 <code>D:/code/磐石 IDE/examples/基石样例</code>（中文+空格）；M1 无工具链依赖，ASCII 约束 M3 兑现</td></tr></tbody></table>
+<h2>实测数字</h2>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>冷启动（spawn→服务 /ready）</td><td><strong>1370 ms</strong></td></tr><tr><td>页面 Monaco 就绪（M0 同壳口径）</td><td>~2.3 s（M0 实测 2316ms，M1 壳同构）</td></tr><tr><td>千行文件打开（读+模型+首渲染，诊断异步不计）</td><td><strong>58 ms</strong>（1002 行）</td></tr><tr><td>服务进程常驻</td><td><strong>11.9 MB</strong></td></tr><tr><td>窗口进程树常驻（jishi+6×WebView2）</td><td><strong>483 MB</strong></td></tr><tr><td>RPC p50/p95（M0 同服务核）</td><td>3.4 / 4.9 ms</td></tr><tr><td>集成测试</td><td><code>tests/rpc集成_test.jsh</code> 全过（就绪/树/读/运行/诊断/写回/事件/配置/搜索/未知方法 11 断言）</td></tr><tr><td>打包</td><td><code>jishi 打包 --入口 src/启动.jsh --名字 磐石IDE --版本 0.1.0</code> → 五平台产物（win setup/便携 zip/linux tar/mac app+tar）</td></tr></tbody></table>
+<h2>架构落地与修正（相对路径图）</h2>
+<ol><li><strong>双进程壳定形</strong>：<code>src/启动.jsh</code>（窗口半：WMI 起服务→ready 轮询→单实例→开窗→<code>窗口.等</code> 阻塞泵→关窗杀服务树）+ <code>src/服务.jsh</code>（服务半：静态伺服+RPC+事件队列）。</li><li><strong>泵循环撞墙→控制下沉页面层</strong>：<code>窗口.在运行+睡眠</code> 轮询循环<strong>不泵 WebView 消息</strong>（白窗实测）；改 <code>窗口.等</code> 后渲染正常。标题走 <code>document.title</code>（wry 自动同步）、几何记忆走页面 <code>outerWidth/Height</code> 回写 config、退出走 <strong>PS SetForegroundWindow+SendKeys Alt+F4</strong>（真原生关闭请求）。<strong>页面 <code>window.close()</code> 被 WebView2 忽略</strong>（浏览器同规则：仅脚本开的窗可关）——记 L-10 证据。任务栏进度 M1 暂缺（状态栏替代），等 L-10。</li><li><strong>启动失败自愈</strong>：开窗/等窗异常 → 先 taskkill 服务树再重抛（<code>抛出 运行期错误(e.消息)</code>；基石无裸重抛，记 O-8）。</li><li><strong>窗口.打开 宽/高须整数</strong>，而 <code>读几何</code> 返回浮点 ⇒ 配置读回处 <code>整数()</code> _cast（记 O-9）。</li><li><strong>打包元数据走 CLI flags</strong>（--入口/--名字/--版本）；<code>包.json</code> 的 名字/版本/入口 键不被 打包 认（包管理侧键另论，基石版本 键 M201 三路校验有效）。</li><li>关窗助手纯 ASCII 源码、服务启动时落 ASCII 临时目录（服务 cwd=工作区，helper 相对路径不可用；中文绝对路径有嵌套引号坑）。</li></ol>
+<h2>工程约定增补（入路径图第七节）</h2>
+<ul><li>启动器须以 IDE 根为 cwd；helper 调用一律相对路径或 ASCII 临时路径，禁嵌套引号。</li><li>.ps1 一律带 BOM 或纯 ASCII 源码；PS 调用 -EncodedCommand/-File；异步分离 WMI Win32_Process.Create。</li><li>全局状态用字典 subscript 突变（基石无 global；<strong>官方 0.3.5 M210 已排期 <code>全局</code> 声明</strong>，落地后可简化）。</li><li>打包命令：<code>jishi 打包 --入口 src/启动.jsh --名字 磐石IDE --版本 &lt;v&gt;</code>（staging 目录排除 m0/）。</li></ul>
+<h2>诚实边界</h2>
+<ul><li>干净机器安装演练、真机串口、任务栏进度、DAP 调试 UI：分别顺延 M5 / M3 / L-10 / M2。</li><li>483MB 常驻是 WebView2 税（VSCode 同量级），M5 性能站评估多窗口共享。</li><li>诊断异步到达（打开 58ms 不含诊断）；千行静态检查 CLI 冷启动另计，M2 接 LSP 后增量消除。</li></ul>
+<h2>补记（2026-11-22）：基石 0.3.6 单进程壳迁移</h2>
+<p>本报告的「双进程壳 + 控制下沉页面层」架构在基石 0.3.6（M217/M218/M221）落地后<strong>已升级</strong>， 本节判据与数字对 M1 交付时的双进程壳仍然有效，迁移后差异如下：</p>
+<table><thead><tr><th>项</th><th>M1 交付（0.3.4 双进程）</th><th>迁移后（0.3.6 单进程）</th></tr></thead><tbody><tr><td>壳</td><td>启动.jsh（窗口半）+ 服务.jsh（服务半），WMI 起服务、ready 轮询</td><td><strong>src/主程序.jsh 单文件</strong>：启动非阻塞 + 窗口.常驻(一拍→处理一轮)</td></tr><tr><td>事件通道</td><td>/events 100ms 短轮询</td><td><strong>窗口.调用页面 → window.__jishiWin</strong> 推送（V1 实测 3 条推送全达）</td></tr><tr><td>退出</td><td>PS SetForegroundWindow + SendKeys Alt+F4</td><td><strong>页面 IPC <code>{&quot;op&quot;:&quot;关闭&quot;}</code> / 宿主 RPC app.quit → 窗口.关闭</strong>（强制位跳过询问关闭），实测干净退出</td></tr><tr><td>几何记忆</td><td>页面 outerWidth/Height 2s 上报</td><td><strong>宿主读几何每 ~3s 落盘</strong>（浮点直存，O-9 已修）</td></tr><tr><td>标题</td><td>document.title（wry 同步）</td><td>document.title 保留；宿主侧 窗口.设标题/读标题 可用（M2 用）</td></tr><tr><td>CLI 调用</td><td>单串命令（引号坑规避配方）</td><td><strong>argv 列表形态</strong>（L-11/M219，中文/空格/引号直接进列表，V3 实测）</td></tr><tr><td>任务栏进度</td><td>跨进程不可达（暂缺）</td><td><strong>窗口.进度 可用</strong>（单进程有句柄，M2/M3 接入构建/下载）</td></tr><tr><td>集成测试</td><td>PS 起服务进程 + /events 断言</td><td><strong>进程.启动 主程序 --无窗口 模式</strong> + RPC 断言（events.poll 已删）</td></tr></tbody></table>
+<p>迁移实测批次见 <code>verify036/</code>（V1–V4 全过）；新增缺口 L-13（进程字节级读）以 <code>helpers/lsp行桥.js</code> 变通。 双进程时代的三件变通（WMI 分离、控制文件轮询、Alt+F4 关窗助手）已全部拆除。</p>
+<ul><li>干净机器安装演练、真机串口、任务栏进度、DAP 调试 UI：分别顺延 M5 / M3 / L-10 / M2。</li><li>483MB 常驻是 WebView2 税（VSCode 同量级），M5 性能站评估多窗口共享。</li><li>诊断异步到达（打开 58ms 不含诊断）；千行静态检查 CLI 冷启动另计，M2 接 LSP 后增量消除。</li></ul>
+</main>
+<footer>t</footer>
+</body>
+</html>

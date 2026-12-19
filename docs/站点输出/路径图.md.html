@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>路径图.md</title>
+<link rel="stylesheet" href="style.50de16b3.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">磐石 IDE</div>
+  <nav><a href="index.html">首页</a></nav>
+</header>
+<main>
+<h1>磐石 IDE 路径图</h1>
+<blockquote>版本：v0.2（2026-11-22 修订：基石 0.3.6 落地后单进程壳迁移 + M2 启动） 定位：用<strong>基石语言</strong>编写的桌面 IDE，原生支持<strong>基石</strong>（通用）与<strong>砾</strong>（嵌入式）两门语言， 参考 VSCode 的编辑器/语言服务架构、Arduino IDE 的板卡一键体验、Keil 的工程/构建/烧录/调试工作流。 配套文档：<a href="语言问题与期望.md">语言问题与期望.md</a>（开发中发现的语言缺口与期望，供基石/砾升级参考）。  <strong>0.3.6 修订摘要</strong>：基石 v0.3.6（2026-11-22）把语言记录里的 P0 缺口几乎全部落地 （L-1/L-2/L-3/L-5/L-9/L-10/L-11/L-12、O-8/O-9/O-10，逐条证据见语言记录）。 IDE 架构随之迁移：<strong>双进程壳 → 单进程壳</strong>（D1/D2/D5 修订见 §3.2）， <code>/events</code> 轮询、WMI 起服务、PS 关窗助手、页面几何上报全部拆除。 实测批次：<code>verify036/</code>（V1 单进程壳 / V2 进程+LSP / V3 argv+语法 / V4a 字节正文 / V4b 流+SSE，全过）。 新增缺口：L-13（进程字节级读，LSP/DAP 分帧），变通桥 <code>helpers/lsp行桥.js</code>。</blockquote>
+<hr>
+<h2>一、现状盘点（规划的事实依据）</h2>
+<h3>1.1 基石语言（benxiaoniao/JISHI，v0.3.4，2026-11-16 发布）</h3>
+<table><thead><tr><th>维度</th><th>现状</th><th>证据</th></tr></thead><tbody><tr><td>形态</td><td>中文关键字、动态类型、解释 + 字节码 VM；Rust 宿主（jishi-rs）+ C VM 双实现；热循环 JIT</td><td>README、docs/语言规格.md</td></tr><tr><td>发行</td><td>单二进制 <code>jishi</code>，自研安装器（M200，安装器本身就是基石程序）</td><td>CHANGELOG M200</td></tr><tr><td>工具链</td><td><code>lsp</code> / <code>dap</code> / <code>mcp</code> 三个 <strong>stdio 服务器</strong>；<code>源码静态检查 --json</code>、<code>格式化</code>、<code>测试</code>、<code>自测</code>、<code>医生</code>、<code>新项目</code>、<code>打包</code>、<code>升级</code></td><td>本机 <code>jishi --help</code> 实测</td></tr><tr><td>AI 接口</td><td><code>--ai-card</code>（Markdown 语言卡，可直接当系统提示词）、<code>--lang-spec</code>（JSON 含签名）</td><td>docs/语言规格.md §7.19</td></tr><tr><td>桌面能力</td><td><code>窗口</code> 模块 25 函数：wry + WebView2/WKWebView/WebKitGTK，菜单/托盘/文件对话框/拖放/单实例/任务栏进度/置顶/全屏</td><td>本机 <code>--dump-stdlib</code> 实测</td></tr><tr><td>网络</td><td><code>网络</code>：TLS HTTP 客户端（获取/提交/提交JSON/获取详情/下载，默认 10s 超时）；<code>HTTP服务端</code>：<strong>仅 127.0.0.1、阻塞式一问一答</strong>，处理函数是基石函数，出错回 500 服务不崩，端口 0 自动分配</td><td>docs/语言规格.md §7.18</td></tr><tr><td>子进程</td><td><code>系统.执行详细</code> <strong>一次性阻塞</strong>，返回 <code>{输出, 错误, 退出码}</code>；<strong>无长驻进程句柄、无交互管道</strong></td><td>本机实测</td></tr><tr><td>文件/工具</td><td><code>文件</code>（原子写/字节/行）、<code>路径</code>（递归列出/通配/修改时间）、<code>加密</code>（sha256/文件摘要）、<code>压缩</code>（zip 解压）、<code>编码</code>（GBK/base64/字节）、<code>配置</code>、<code>json</code>、<code>正则</code>、<code>测试</code>框架、<code>打包</code>（安装包/清单/校验）</td><td>本机 <code>--dump-stdlib</code></td></tr><tr><td>自举先例</td><td><code>tools/自测.jsh</code>（基石自写的黑盒测试运行器）、M200 安装器</td><td>README、CHANGELOG</td></tr><tr><td><strong>缺口</strong></td><td>无 WebSocket/SSE、无串口模块、无用户 FFI、无长驻进程管理、无语言级线程/异步（D80 有意不做）、无动态加载/eval、无 TOML；窗口 ABI3 <strong>页面→宿主单向</strong>（D104：wasm 同步执行模型），宿主→页面事件仅菜单/拖放等四类且只带单文本参数；wasm「一次事件=一次完整执行」</td><td>调研 + dump 核对</td></tr><tr><td>官方 0.4.0 计划</td><td>性能（内联缓存 + JIT 扩到函数调用）、桌面深化（通知/文件关联/多窗口/任务栏跳转）、3D/WebGL 更后。<strong>上述 IDE 缺口均不在官方计划内</strong></td><td>docs/路线图-0.3.x.md</td></tr></tbody></table>
+<h3>1.2 砾语言（benxiaoniao/LI-JISHI-Micro，v0.1.1，2026-11-15 发布）</h3>
+<table><thead><tr><th>维度</th><th>现状</th><th>证据</th></tr></thead><tbody><tr><td>与基石关系</td><td>语法同源（中文关键字/缩进），语义为子集（越界写法编译期专门报错码）；<strong>实现完全独立</strong>：自有 .jmb 字节码（JMB v5）+ 芯片上 C99 VM，不复用基石 VM</td><td>README §7</td></tr><tr><td>编译流程</td><td><code>micc</code>（Rust）：.jsh → .jmb；<code>--emit-blob</code> 把字节码嵌成 C 数组 → 与 C99 运行时 + JMK 内核用 arm-none-eabi-gcc 交叉编译 → elf/bin/hex；<code>jmrun</code> 主机侧直接跑 .jmb（NDJSON 调试）</td><td>README §2.2、docs/工具链.md</td></tr><tr><td><strong>发行资产</strong></td><td>release 直接带 <strong>micc.exe（1.2MB）、jmrun.exe（186KB）、langcard.md（60KB AI 语言卡）、jishim.hex、li-vscode</strong>——终端用户<strong>无需装 Rust</strong></td><td>GitHub Releases API 实测</td></tr><tr><td>支持硬件</td><td><strong>仅 STM32F103C8T6（Blue Pill，64KB Flash / 20KB RAM）</strong>。外设：GPIO 48 脚、USART1、ADC1(PA0–7)、TIM2 毫秒、TIM4 PWM(PB6–9)、I2C2+软件 I2C、SPI1+软件 SPI、EXTI 全 16 线；点灯/ADC/调度/中断直调已上板验证</td><td>firmware/、compiler/src/native_spec.rs、docs/verification/</td></tr><tr><td>内核/内存</td><td>JMK 抢占式内核（PendSV，6 任务 4 优先级，信号量/队列）；29 位整数 + Q12 定点（无浮点）；静态堆 + 引用计数、<strong>无 GC</strong>（循环引用泄漏报 E017）；ISR 经 ABI v2 可直调 5 个安全原生</td><td>spec/langcard.json、docs/设计-ABI-v2-中断直调.md</td></tr><tr><td>工具链依赖</td><td>① arm-none-eabi-gcc 13.3.1（xPack，<code>tools/fetch-toolchain.ps1</code> 自动下载 + sha256，URL 锁在 toolchain.lock.json）② 主机 MinGW gcc 16.1.0（<strong>现需手动装</strong>，winlibs/MSYS2）③ STM32CubeProgrammer（ST 官网，含 ST-Link 驱动，设 <code>STM32_PROGRAMMER_CLI</code>）④ CH340 串口驱动（README 假定已装，仓库不管下载）</td><td>docs/工具链.md</td></tr><tr><td>烧录/串口</td><td><code>flash-firmware.ps1</code> 调 STM32_Programmer_CLI（SWD，写+校验+软复位）；<code>capture-serial.ps1</code> 仅<strong>录制</strong>（115200 8N1），无交互式监视器；openocd 仅文档提及；arduino-cli 上传未实测、官方不推荐</td><td>tools/*.ps1、docs/H6.1</td></tr><tr><td>硬约束</td><td><strong>工具链必须放纯 ASCII 路径</strong>（中文路径下 MinGW 链接失败）；已有离线绿色包方案（pack-toolchains.ps1，约 2GB）</td><td>docs/工具链.md</td></tr><tr><td>现成可复用</td><td>micc/jmrun CLI、fetch-toolchain 脚本、build/flash/capture 脚本、完整 VSCode 扩展（src/core.ts 纯函数）、langcard.json 补全数据、离线包</td><td>editors/vscode、integrations/arduino</td></tr><tr><td>已知局限</td><td>单板；RAM 余量仅约 3KB；ADC 单次阻塞、线性度未测；毫秒计数 65.5s 回绕；类型标注默认不检查；标准库未按导入裁剪 Flash；README 部分章节滞后于 HEAD</td><td>docs/工具链.md、调研</td></tr></tbody></table>
+<h3>1.3 本机环境（2026-11-17 实测）</h3>
+<table><thead><tr><th>组件</th><th>状态</th></tr></thead><tbody><tr><td>jishi 0.3.4</td><td>✅ <code>C:\Users\benxi\AppData\Local\Programs\jishi\bin\jishi</code>（ASCII 路径）</td></tr><tr><td>Rust / cargo</td><td>✅ 1.98.1（恰为砾 Docker 锁定版本）</td></tr><tr><td>Node.js</td><td>✅ v24.1.0</td></tr><tr><td>Python</td><td>✅ 3.10.9</td></tr><tr><td>PowerShell</td><td>✅ 5.1（注意 GBK 管道解码坑，见语言记录 O-2）</td></tr><tr><td>arm-none-eabi-gcc / 主机 gcc / micc / jmrun / STM32CubeProgrammer</td><td>❌ 均未装——正是「一键环境配置」要解决的</td></tr></tbody></table>
+<hr>
+<h2>二、产品定位：三个参考各取什么</h2>
+<table><thead><tr><th>参考</th><th>取</th><th>不取</th></tr></thead><tbody><tr><td><strong>VSCode</strong></td><td>Monaco 编辑器内核；LSP/DAP 协议化语言服务（基石已有现成服务器）；工作台布局（侧栏/编辑区/面板/状态栏）；命令面板；扩展化思路</td><td>Electron 全家桶（我们用系统 WebView，体量小两个量级）；通用多语言生态（先做深两门自研语言）</td></tr><tr><td><strong>Arduino IDE</strong></td><td><strong>板卡选择 → 一键装环境</strong>；板卡管理器/库管理器形态；串口监视器；面向非专业用户的低门槛 UX；示例工程一键打开</td><td>云端编译（我们本地编译）；自有语言转译 C++ 的路线（砾有自己的字节码 VM）</td></tr><tr><td><strong>Keil</strong></td><td>工程为中心（目标/构建配置/产物管理）；构建→烧录→调试一条龙；寄存器/外设视图（远期）</td><td>付费授权体系；Windows 独占（基石窗口模块三平台，IDE 架构上不锁死）</td></tr></tbody></table>
+<p><strong>一句话定位</strong>：<em>选一块板、点一个按钮，砾就能跑；打开一个工程，基石就能调。</em> 其余体验向 VSCode 看齐。</p>
+<p><strong>关键设计输入</strong>：基石与砾<strong>共用 .jsh 扩展名</strong>（砾是子集）。IDE 以<strong>项目类型</strong>（基石工程 / 砾工程+板卡）路由工具链与诊断，而非按扩展名猜。</p>
+<hr>
+<h2>三、总体架构</h2>
+<h3>3.1 架构图（0.3.6 单进程壳，2026-11-22 迁移后）</h3>
+<pre><code>┌─────────────────────────────────────────────────────────────┐
+│  磐石 IDE 进程（单个 jishi 宿主跑 src/主程序.jsh）              │
+│                                                             │
+│  ┌───────────────────── 基石核心（全部 .jsh）──────────────┐  │
+│  │ RPC 分发 │ 文件/搜索 │ 构建编排 │ 板卡/工具链 │ 驱动安装 │  │
+│  │ AI 助手  │ 配置/状态 │ 语言服务客户端 │ 串口助手调度     │  │
+│  └──────────────────────────┬──────────────────────────────┘  │
+│         窗口.常驻(一拍,30)   │ HTTP服务端.启动非阻塞(127.0.0.1) │
+│  ┌──────────▼──────────┐    │   一拍 = 服务句柄.处理一轮()      │
+│  │ 系统 WebView         │◄───┘                                │
+│  │ Monaco + 工作台 UI   │  页面→宿主: fetch POST /rpc          │
+│  │ (web/, JS/TS)       │  宿主→页面: 窗口.调用页面(__jishiWin) │
+│  └─────────────────────┘                                     │
+│         │ 进程.启动（长驻交互）+ 执行详细 argv（一次性）│ 网络.提交JSON/SSE │
+│  ┌──────▼──────────────────────┐   ┌────▼─────────┐          │
+│  │ jishi lsp/dap [行桥 L-13]   │   │ LLM API      │          │
+│  │ jishi 静态检查/测试 (argv)   │   │ (OpenAI 兼容) │          │
+│  │ micc / jmrun / arm-gcc      │   └──────────────┘          │
+│  │ STM32_Programmer_CLI        │                             │
+│  │ [变通] 串口助手(PowerShell)  │                             │
+│  └─────────────────────────────┘                             │
+└─────────────────────────────────────────────────────────────┘</code></pre>
+<h3>3.2 关键决策与依据</h3>
+<table><thead><tr><th>#</th><th>决策</th><th>依据</th></tr></thead><tbody><tr><td>D1</td><td><strong>基石写宿主核心，WebView + Monaco 做前端；~~M0 修正为双进程壳~~ → </strong>0.3.6 起回归单进程壳**</td><td>窗口模块已具备真窗口/菜单/托盘/对话框/单实例/任务栏进度；Monaco 是 VSCode 同款编辑器。wasm「一次事件一次重跑」模型撑不住编辑器状态 ⇒ <strong>核心逻辑必须放宿主侧</strong>，页面只做 UI。<strong>M0 实测：单进程内阻塞 HTTP 服务饿死 WebView 消息泵 ⇒ 双进程壳（M1 按此交付）。0.3.6 M221 <code>窗口.常驻(每拍, 间隔)</code> 落地——事件循环内按拍回调驱动 <code>服.处理一轮()</code>，<code>verify036/v1_单进程壳.jsh</code> 实测单进程窗口渲染+RPC+推送全通 ⇒ src/启动.jsh+服务.jsh 合并为 主程序.jsh，双进程时代的控制文件轮询/PS 关窗助手全部拆除</strong></td></tr><tr><td>D2</td><td><strong>页面↔宿主：页面→宿主走本地 HTTP RPC（fetch POST /rpc）；宿主→页面走 <code>窗口.调用页面</code> 推送（~~短轮询 /events~~ 已拆）</strong></td><td>HTTP服务端处理函数就是基石函数、出错不崩服务、端口自动分配。M0 实测 RPC p50 3.4ms / p95 4.9ms（n=60）。<strong>0.3.6 M218 <code>调用页面</code> 落地：宿主→页面 <code>window.__jishiWin(&quot;调用&quot;, &#x27;{&quot;函数&quot;:…,&quot;载荷&quot;:…}&#x27;)</code>，页面以 IPC <code>{&quot;op&quot;:&quot;宿主事件就绪&quot;}</code> 登记就绪、未就绪事件自动排队；V1 实测 3 条推送全达</strong>。events.poll 轮询删除</td></tr><tr><td>D3</td><td><strong>工具链一律装到 ASCII 路径</strong>（如 <code>C:\panshi\toolchain\</code>），与工程目录解耦</td><td>砾硬约束：中文路径 MinGW 链接失败。工程目录可以是中文（如本项目），但构建产物/工具链落 ASCII 区；M0 实测验证中文工程目录 + ASCII 工具链是否充分</td></tr><tr><td>D4</td><td><strong>砾工具链直接下载 release 预编译二进制</strong>（micc.exe/jmrun.exe），arm-gcc 走 xPack 锁版本 + sha256，主机 gcc 走 winlibs zip</td><td>用户机器无需 Rust；fetch-toolchain.ps1 的 URL/哈希清单可直接移植成基石数据。<strong>M0 纠正：<code>micc install</code> 是包管理不是固件布置</strong>；固件/运行时取砾仓库 tag zip 的 runtime/+firmware/（G-6，上游 SDK 落地后切换）；<code>--strict-type</code> 构建默认开；<strong>下载器必须重试退避+镜像候选</strong>（GitHub 间歇超时实测，O-6）</td></tr><tr><td>D5</td><td><strong>一次性命令用 <code>系统.执行详细</code> argv 列表形态；长驻交互用 <code>进程.启动</code>（0.3.6 M217），LSP/DAP 分帧暂经行桥</strong></td><td>~~执行详细无进程句柄~~ <strong>0.3.6 落地 <code>进程</code> 模块</strong>（启动/写行/读行/读错误行/在运行/终止/等待，argv 不过 shell——中文空格引号路径直接进列表，<code>verify036/v2/v3</code> 实测）。<strong>遗留 L-13</strong>：进程模块无字节级读，jishi lsp/dap 是 Content-Length 分帧（正文无换行）⇒ <code>helpers/lsp行桥.js</code>（Node，~50 行，分帧↔行 JSON，V2 实测经桥驱动 lsp 11 项能力全返回；<strong>拆除条件：上游给 <code>进程.读块</code> 或 lsp/dap 行分帧模式</strong>）。<strong>异步构建配方升级</strong>：<code>进程.启动</code> + 常驻拍里轮询（替代 WMI/PS Start-Process 配方）。PS 包装三坑规范仅对必须走 PS 的场景保留</td></tr><tr><td>D6</td><td><strong>AI 语言感知用官方 <code>--ai-card</code> / <code>--lang-spec</code>（基石）与 release langcard.md（砾）</strong></td><td>语言知识不自己维护一份，永远与语言版本同步；砾卡 60KB 可按模块分片喂；<strong>M4 起流式走 <code>网络.SSE</code>/<code>获取流</code>（0.3.6 M219 已落地，V4b 实测）</strong></td></tr><tr><td>D7</td><td><strong>IDE 自身用 <code>jishi 打包 --安装器 自研</code> 分发</strong></td><td>M200 安装器已验证「双击→选目录→进度→成功」全链路；磐石成为基石打包线的真实下游（对照 M201 下游回归机制）</td></tr><tr><td>D8</td><td><strong>板卡抽象先行，实现只做 F103</strong></td><td>砾当前仅支持 Blue Pill。板卡定义做成 JSON 注册表（工具链/烧录器/驱动/引脚图/示例），多板等砾上游固件扩展，IDE 侧零改动接入</td></tr><tr><td>D9</td><td><strong>驱动安装：能静默则静默，有门槛则引导</strong></td><td>CH340（wch.cn）可直下静默装；ST-Link 驱动随 STM32CubeProgrammer（st.com 下载可能有登录/邮件门槛，M3 实测）；CP210x（silabs）同理。门槛场景：IDE 打开下载页 + 接管本地安装与验证，绝不假装全自动</td></tr></tbody></table>
+<h3>3.3 模块划分（src/ 全基石）</h3>
+<table><thead><tr><th>模块</th><th>职责</th><th>主要依赖能力</th></tr></thead><tbody><tr><td>工作台壳</td><td>窗口/菜单/托盘/单实例/布局状态/任务栏进度</td><td>窗口、配置</td></tr><tr><td>RPC 层</td><td>请求分发、事件队列（供 /events 轮询）、错误→500 兜底</td><td>HTTP服务端、HTTP路由、json</td></tr><tr><td>文件服务</td><td>文件树、读写（原子写）、搜索、监视（v0 轮询 mtime）</td><td>文件、路径、正则</td></tr><tr><td>语言服务</td><td>基石：静态检查/LSP/DAP 客户端；砾：micc 诊断映射</td><td>系统.执行详细、[变通]中继、json</td></tr><tr><td>构建编排</td><td>基石运行/测试；砾 .jsh→.jmb→blob→gcc→elf/bin/hex 流水线</td><td>系统.执行详细、路径、配置</td></tr><tr><td>板卡与工具链</td><td>板卡注册表、依赖检测、下载/校验/解压/布置、环境体检</td><td>网络、加密、压缩、系统</td></tr><tr><td>驱动安装器</td><td>串口/ST-Link 驱动下载、静默安装、提权、设备探测</td><td>网络、系统.打开/执行、[PS]Get-PnpDevice</td></tr><tr><td>串口监视</td><td>端口列表、收发、时间戳日志、波特率配置</td><td>[变通]PS 助手 → 升级后串口模块/进程句柄</td></tr><tr><td>AI 助手</td><td>会话、上下文组装（文件/选区/诊断/语言卡）、多供应商、diff 应用</td><td>网络.提交JSON、系统.执行(--ai-card)</td></tr><tr><td>测试面板</td><td>jishi 测试 / micc 主机侧 jmrun 结果解析、点击跳转</td><td>系统.执行详细、测试</td></tr></tbody></table>
+<hr>
+<h2>四、里程碑</h2>
+<blockquote>节奏沿用基石仓库的工程文化：每站有<strong>编号判据</strong>、实测数字、诚实边界。估时为粗估，按 M0 实测校准。</blockquote>
+<h3>M0 技术验证 —— ✅ 已完成（2026-11-17）</h3>
+<blockquote>执行：qwen code（Qwen4-Max，Qoder OAuth 额度）跑 0-1/0-2/0-3/0-5；0-4/0-6/0-7/0-8 由主会话补测闭环。 报告：<a href="M0验证报告.md">M0验证报告.md</a>（含验收审计：53 条命令约束合规、数据复核、截图复核）。 收口：可行 ×7、待板验证 ×1（串口真机）。<strong>M1 开工条件满足</strong>；架构修正见 D1/D2/D4/D5 与 L-10/L-11。</blockquote>
+<p>目标：把架构里所有「假设可行」变成「实测可行/不可行」，产出验证报告，回填语言记录。</p>
+<table><thead><tr><th>#</th><th>验证项</th><th>判据</th></tr></thead><tbody><tr><td>0-1</td><td>取全量签名：<code>jishi --lang-spec</code> 落盘，提取 系统/HTTP服务端/窗口/网络/压缩 完整签名与可选参数</td><td>langspec.json 入库备查</td></tr><tr><td>0-2</td><td>窗口 + Monaco 最小壳：主程序.jsh 开窗、HTTP 服务 web/、Monaco 可输入</td><td>冷启动时间、常驻内存实测公布；汉字输入/显示宽度正常</td></tr><tr><td>0-3</td><td>RPC 往返：页面 fetch POST /rpc → 基石处理 → 返回；/events 100ms 轮询</td><td>本机 p50/p95 延迟实测（目标 p95 &lt; 50ms）；浏览器并发请求下服务端行为（串行？排队？）实测</td></tr><tr><td>0-4</td><td>一次性工具驱动：<code>源码静态检查 --json</code> 跑样例；下载 micc.exe 跑 <code>--help</code>/<code>install</code></td><td>诊断 JSON 可解析；<strong>Windows 命令行引号行为钉死</strong>（已观察到 <code>cmd /c echo hello</code> 输出多一个引号，见 O-1）；micc install 是否自带固件/运行时文件</td></tr><tr><td>0-5</td><td>服务端健壮性：处理函数内做文件 IO + 子进程 + 网络；故意抛错</td><td>错请求回 500、后续请求正常（规格承诺实测复核）</td></tr><tr><td>0-6</td><td>下载管线：网络.下载 + 加密.文件摘要(sha256) + 压缩.解压 一个小 zip</td><td>哈希不符要能检出；解压产物完整</td></tr><tr><td>0-7</td><td>变通 PoC：① Node stdio↔TCP 中继驱动 <code>jishi lsp</code> 完成一次 initialize+诊断；② PowerShell Start-Process 重定向输出到文件 + 基石轮询（异步构建变通）；③ PS SerialPort 读行写文件（无板则用虚拟串口对或仅验证脚本逻辑）</td><td>①② 必须真跑通；③ 硬件相关部分标注待板验证</td></tr><tr><td>0-8</td><td>AI PoC：网络.提交JSON 调一个 OpenAI 兼容端点（或本地 mock）；--ai-card 全量/分片尺寸实测</td><td>请求-应答成功；卡片尺寸表入库（决定上下文策略）</td></tr></tbody></table>
+<p>交付：<code>docs/M0验证报告.md</code>（每项实测数字 + 结论）、语言记录回填证据、M1 估时校准。 <strong>M0 任何一条撞墙 ⇒ 先更新语言记录与变通方案，再进 M1，不带着假设开工。</strong></p>
+<h3>M1 工作台骨架 —— ✅ 已完成（2026-11-17）；✅ 0.3.6 单进程壳迁移完成（2026-11-22）</h3>
+<blockquote>报告：<a href="M1验收报告.md">M1验收报告.md</a>。冷启动 1370ms、千行打开 58ms、服务 11.9MB/窗口树 483MB； 集成测试全过；磐石IDE-0.1.0 五平台打包产物已出。干净机器安装演练顺延 M5。 架构定形：~~双进程壳~~ → <strong>0.3.6 单进程壳</strong>（见 §3.2 D1/D2/D5 修订）。 <strong>迁移实录（2026-11-22）</strong>：<code>src/启动.jsh</code>+<code>src/服务.jsh</code> 合并为 <code>src/主程序.jsh</code>（常驻泵 + 启动非阻塞 + 调用页面推送）； web/app.js 拆轮询装 <code>__jishiWin</code> 分发器；几何记忆回宿主（读几何每 3s 落盘）； helpers 起服务/关窗 PS 助手删除；集成测试改 <code>--无窗口</code> 模式经 <code>进程.启动</code> 驱动（全过）； GUI 冒烟：工作台渲染 + RPC 往返 + <code>app.quit</code>→<code>窗口.关闭</code>→常驻循环退出→进程退出全链路实测（截图 <code>verify036/迁移后GUI冒烟.png</code>）。</blockquote>
+<ul><li>文件树（递归列出 + 图标）、Monaco 多标签、打开/保存（原子写）、未保存标记</li><li>基石语法高亮（editors/vscode-jishi 的 TextMate → Monarch 移植）、基础 snippets</li><li>运行按钮：<code>系统.执行详细 jishi 文件</code> → 输出面板（stdout/stderr/退出码分流显示）</li><li>保存时诊断：<code>源码静态检查 --json</code> → 编辑器波浪线 + 问题面板（点击跳转）</li><li>命令面板（Ctrl+Shift+P 形态）、设置页（配置模块）、单实例、窗口几何记忆</li><li>工程模型：基石工程 / 砾工程（板卡）两类，.jsh 按工程类型路由</li><li><code>jishi 打包</code> 冒烟：出安装包</li></ul>
+<p>判据：</p>
+<ol><li>样例基石工程「打开→编辑→保存→运行→看输出→看诊断」全 GUI 走通</li><li>冷启动、常驻内存、千行文件打开延迟实测公布（对照基石 LSP 已知边界：5000 行 parse ~78ms）</li><li>安装包在干净目录装好、双击可用、卸载不留垃圾（复用 M200 安装器判据风格）</li><li>中文路径工程 + ASCII 工具链组合实测通过（D3）</li></ol>
+<h3>M2 基石语言服务深化 —— ✅ 已完成（2026-11-22，全部判据兑现）</h3>
+<blockquote>开工条件（L-1 进程模块 + 单进程壳 + 推送通道）全部就绪；LSP/DAP 分帧经 <code>helpers/lsp行桥.js</code>（L-13 变通，拆除条件已写明）。</blockquote>
+<p><strong>交付清单（全部实测，<code>src/主程序.jsh</code> ~1000 行 + <code>web/app.js</code> ~900 行）</strong>：</p>
+<ul><li><strong>LSP 客户端</strong>：懒启动 → initialize（capabilities 11 项）→ initialized → shutdown/exit 干净收尾；</li></ul>
+<p>增量同步（Monaco 精确 range → LSP 0 基行列，150ms 防抖合批 + promise 链保序，保存时全量重同步兜底）； publishDiagnostics → 推(&quot;诊断&quot;) → Monaco 波浪线 + 问题面板；CLI <code>diag.check</code> 为 LSP 不可用时的兜底</p>
+<ul><li><strong>LSP 能力接入（11 项全接）</strong>：悬停/补全/跳转/签名帮助/快速修复/重命名/文档符号/工作区符号/</li></ul>
+<p>语义令牌（Monaco semantic tokens，图例与 capabilities 对齐）/格式化（Shift+Alt+F）/重命名（rename provider）</p>
+<ul><li><strong>DAP 客户端 + 调试 UI</strong>：断点槽（glyph 点击切换）→ setBreakpoints（启动前显式 await，防竞态）→ launch →</li></ul>
+<p>configurationDone → stopped/输出/terminated 事件推送 + <code>dap.当前</code> 轮询兜底（推送丢失可恢复）； 调试条（继续/单步跳过/进入/跳出/停止 + 停点行高亮）+ 调试面板（调用栈点击跳行、变量视图、求值输入框）； ⚠️ jishi dap 一进程一会话（上游约束）——terminated 后立即回收适配器，下次调试重起（实测两连启动）</p>
+<ul><li><strong>测试面板</strong>：<code>test.启动</code> 异步起 <code>jishi 测试</code>（进程模块），一拍里流式收 stdout/stderr → 推(&quot;测试行&quot;)；</li></ul>
+<p>结束后按每文件 ❌ 汇总计数归位 ✗ 明细 → 推(&quot;测试完成&quot;) → 结果树（✅/❌ 文件行 + 失败点击跳到用例行 + 跳过条 + 每文件重跑）； 页面轮询兜底（<code>test.状态</code>）与推送双路</p>
+<ul><li><strong>砾诊断路由</strong>：工作区有 <code>砾工程.json</code> 即砾工程（project.info 类型随之切换）→ diag.check 走</li></ul>
+<p><code>micc --strict-type</code>（下载 micc.exe 实测）→ 解析 <code>行:列 错误[E码] 消息</code> → 编辑器标记 + 砾错误码提示表（21 条，源自 langcard）； micc 缺失时给可操作中文提示</p>
+<ul><li><strong>夹具</strong>：<code>examples/基石样例/调试样例.jsh</code>（断点/求值演示）+ <code>最小_test.jsh</code>（1 过 1 败 1 跳过——演示失败 UI）</li></ul>
+<p><strong>判据对照</strong>：</p>
+<table><thead><tr><th>#</th><th>判据</th><th>结果</th></tr></thead><tbody><tr><td>1</td><td>LSP 11 项能力逐条端到端断言</td><td>✅ 集成测试断言：悬停有内容/补全&gt;0/跳转行2/符号≥1/工作区符号形态/语义令牌非空/修复形态/签名形态/重命名 changes/格式化出编辑（含未格式化文件实测出编辑）</td></tr><tr><td>2</td><td>断点→单步→看变量→求值全链路</td><td>✅ 集成测试：断点行5停→求值 甲+乙=42→单步→合=42→继续→退出码 0；浏览器真机：两连启动/单步行6同步/求值 UI/收尾同步全过</td></tr><tr><td>3</td><td>测试面板跑通样例套件，失败定位</td><td>✅ 夹具 1 过 1 败 1 跳过全解析（失败用例名/说明/详）；点击跳用例行；汇总&quot;文件 0/1 通过&quot;</td></tr><tr><td>4</td><td>增量编辑不卡输入</td><td>✅ 精确 range 增量 + 150ms 防抖合批；保存时全量重同步兜底（浏览器实测编辑→诊断推送到达宿主队列）</td></tr></tbody></table>
+<p><strong>调试中发现并修复的真问题</strong>（记入工程约定）：</p>
+<ol><li><code>toggleBreakpoint</code> 的 fire 与 <code>dap.启动</code> 并发竞态——断点晚于 launch 到达则程序直接跑完 ⇒ startDebug 显式 await 断点发送</li><li>jishi dap 会话结束后复用适配器 → launch 失败 ⇒ terminated 即回收适配器（一进程一会话）</li><li>回收发生在 dap每拍 读循环内 → 空句柄 E2002 → 无窗口宿主静默死 ⇒ 循环内每轮重查句柄</li><li>轮询兜底对「连续两次停」的盲区（错过恢复窗口则停在旧行）⇒ 停点行号变化也触发应用</li><li>无窗口模式推送不可达（窗号=0）⇒ 调试/测试状态都有轮询兜底（窗口模式推送优先，无头模式轮询生效）</li></ol>
+<p><strong>诚实边界（如实记）</strong>：</p>
+<ul><li>jishi lsp 悬停覆盖面 = 关键字/内建/标准库模块/异常/本文件符号（模组成员、参数名给 空——上游语义）</li><li><code>jishi 测试</code> 无单用例重跑（上游无此粒度）；面板提供「每文件重跑」（run.file 自执行套件）</li><li>砾工程里 jishi lsp 的补全/悬停按基石语义工作（砾是子集，超集提示不拦人）；micc 诊断是砾工程的权威检查</li><li>micc 未做锁版本/sha256（M3 一键配置的活）；本机手动放 <code>C:\panshi\toolchain\li\micc.exe</code></li><li>语义令牌在编辑后靠 Monaco 自动重新拉取（didChange 触发 full 请求），未做增量 range 拉取</li></ul>
+<h3>M3 砾嵌入式工作台 —— <strong>✅ 核心完成（2026-11-22，核心链路 + 全程 GUI 验收通过）</strong></h3>
+<blockquote>本机现实：板子经 CH340 串口 + ST-Link SWD 双路连接；工具链 arm-gcc/host-gcc 已在 <code>%LOCALAPPDATA%\jishi\toolchains\</code>（锁定版本一致），STM32CubeProgrammer 用用户 STM32CubeIDE 捆绑版 CLI（自动发现链：设置 → 环境变量 → 四盘符根探测），micc 由构建脚本从砾仓库源码 cargo 构建。</blockquote>
+<p><strong>「全程 GUI 零终端」串联验收（2026-11-22，浏览器自动化真机执行，全通）</strong>：</p>
+<p>体检（四绿）→ 探测板子（STM32F1xx @SWD）→ 一键打开点灯示例（落工作区+开编辑器）→ 构建固件（GUI 按钮， 轮询兜底收尾，产物 jishim.bin）→ 烧录（GUI 按钮 + 确认框，SWD 写+校验+复位，&quot;烧录+校验成功&quot;）→ 串口监视器（COM4 @115200，收到新固件 [同步] 日志，seq 从头计数）。LED 闪烁为人工目视项（板级演示点亮 PC13）。</p>
+<p><strong>功能清单（全部实测）</strong>：</p>
+<table><thead><tr><th>环节</th><th>结果</th></tr></thead><tbody><tr><td>环境体检</td><td>✅ cargo 1.98.1 / 砾仓库 / arm-gcc 13.3.1-1.1 / 烧录 CLI / 串口枚举 全部自动发现</td></tr><tr><td>SWD 探测</td><td>✅ ST-Link V2J29S7 → Device 0x410 STM32F1xx Medium-density，3.29V</td></tr><tr><td>构建流水线</td><td>✅ 复用上游 build-firmware.ps1（micc 源码构建→jmb→blob→arm-gcc）；点灯固件 GUI 构建实测</td></tr><tr><td>烧录</td><td>✅ <code>CLI -c port=SWD mode=UR -d jishim.bin 0x08000000 -v -rst</code>；烧录前 SWD 读出旧固件备份（<code>C:\panshi\backup\</code>）</td></tr><tr><td>串口监视器</td><td>✅ PS 助手变通（helpers/串口助手.ps1 收/发走文件交换）：GUI 打开/收流/发送/关闭</td></tr><tr><td>示例工程</td><td>✅ 示例.打开（砾仓库 examples/board/ 点灯/PWM呼吸灯/ADC/OLED/PA0边沿 + 57 个语言示例列表，点击落工作区不覆盖）</td></tr><tr><td>驱动引导</td><td>✅ 驱动.状态（PnP 枚举 ST-Link/CH340/CP210x）+ 缺失时「获取驱动 →」直达厂商下载页</td></tr><tr><td>体检报告导出</td><td>✅ 体检.导出 → 工作区 .panshi/环境体检报告.md（markdown，自动在编辑器打开）</td></tr><tr><td>板卡选择</td><td>✅ 板卡.列表/板卡.选（boards/*.json 扫描，多板就绪零改动接入；-Board 参数随注册表走）</td></tr><tr><td>构建错误映射</td><td>✅ micc <code>行:列 错误[E码]</code> 解析 → 编辑器标记 + 问题面板跳转（复用砾码提示表）</td></tr></tbody></table>
+<p><strong>集成测试</strong>：M3 断言并入 <code>tests/rpc集成_test.jsh</code> 三连全过（真机断言：SWD 探测/芯片识别/构建产物/串口收日志/示例打开/驱动检测/报告落盘/板卡列表）。</p>
+<p><strong>调试实录（进工程约定）</strong>：</p>
+<ul><li><code>路径.列出(盘根)</code> 返回<strong>相对名</strong>（不带盘符）——拼全路径要手工补盘符；<code>递归列出</code> 同样可能返回相对名</li><li><code>路径.连接/绝对路径</code> 对 <code>..</code> 段的规范化塌陷层级——跨仓库引用用 <code>路径.父目录</code> 显式上跳（语言记录 O-11）</li><li><code>文件.删除文件</code> 对不存在文件抛错（不幂等）——删除前查存在</li><li>jishi 无逻辑运算符「且」，只有「与/或/非」；esc()/字符串拼接注意数字类型（JS 侧 String() 包一层）</li><li>无窗口模式推送不可达（窗号=0）⇒ 构建/调试/测试状态全部配轮询兜底（推送优先、轮询保底，双路合一）</li><li>后台起宿主：ZCode 里用 run_in_background（shell <code>(cmd &amp;)</code> 后台进程在本会话环境中存活不稳定）</li></ul>
+<p><strong>诚实边界</strong>：</p>
+<ul><li>串口监视器是 PS 助手变通（L-4 串口模块落地后拆除）；UART 引导烧录（BOOT0=1）未实现——判据只有 SWD</li><li>构建把 IDE 工作区文件拷进砾仓库 <code>examples/IDE构建.jsh</code> 再调上游脚本（上游流水线只认 examples/ 名字）——保持上游为唯一流水线实现</li><li>LED 目视确认：LED常闪示例已真机烧录（串口 亮/灭 交替实测，GPIO 控制路径实证），板载 PC13 正在闪烁待用户看一眼</li><li><strong>无头宿主空闲静默退出（自动化环境观察项，待查）</strong>：无窗口模式宿主在无 RPC 流量 ~10-30 秒后偶发退出（退出码 1、无任何错误输出）；有心跳打印时同代码存活 100 秒+；GUI 窗口模式从未观察到。影响面=自动化/无头场景（规避：轮询保活或用 GUI 模式），不影响真实用户</li><li>砾子集比路径图 v0.1.1 记录宽得多（字典/类/绿色任务都进了）——以 release langcard.md 为准</li></ul>
+<h3>M4 AI 助手 —— <strong>✅ 核心完成（2026-11-28，流式对话真机验收通过）</strong></h3>
+<blockquote>供应商实测：ModelScope API-Inference（OpenAI 兼容），模型 Qwen/Qwen3.8-27B，密钥按用户提供的资料配置。 <strong>架构</strong>：页面直连 AI 端点（fetch + ReadableStream，CORS 全开实测 <code>Access-Control-Allow-Origin: *</code>）， 宿主只管设置存储与语言卡缓存——流式数据不经过宿主，聊天不阻塞 IDE。</blockquote>
+<p><strong>功能清单（全部实测）</strong>：</p>
+<ul><li><strong>供应商配置</strong>：设置页 AI 端点/模型/密钥三项（明文本地存储 + 风险在 UI 注明——M4 计划口径），<code>ai.设置取/ai.设置存</code> RPC</li><li><strong>流式对话</strong>：页面 fetch <code>stream:true</code> → ReadableStream 逐段解析 SSE（<code>data:</code> 帧 + <code>[DONE]</code>），<code>delta.content</code> 正文流 + <code>delta.reasoning_content</code> 思考流（灰色独立显示——Qwen3.8 先思考后作答）；</li></ul>
+<p>AbortController 停止按钮</p>
+<ul><li><strong>上下文组装</strong>：系统提示词 = <strong>语言卡按工程类型切换</strong>（基石 <code>share/ai-card.md</code> 直读安装目录 46813 字符 / 砾 仓库 <code>docs/语言卡.md</code> 71693 字符，按工程类型缓存）+ 可选附当前打开文件（≤20K 字符）</li><li><strong>代码动作</strong>：AI 回复中的 <code></code>`jshi 代码块 → 「应用到当前文件」（整文件替换 + 可撤销，diff 审阅式——不直接覆盖落盘）</li><li><strong>错误提示</strong>：401（密钥不对）/429（太频繁）/断网/超时，全部中文可操作提示</li><li><strong>真机验收</strong>：流式对话引用当前打开文件（AI 正确答出「打招呼」函数名，上下文组装生效）；语言卡按工程类型切换实测</li></ul>
+<p><strong>诚实边界</strong>：</p>
+<ul><li>网络模块的流式是 GET-only（<code>网络.获取流/SSE</code>），OpenAI 式对话是 POST——所以流式走页面 fetch（CORS 允许），宿主侧 POST 流式待上游（记录在语言记录）</li><li>API 密钥明文存 <code>设置.json</code>（M4 计划既定口径，远期 DPAPI/keychain）</li><li>对话历史仅内存保留（20 条滚动），不落盘</li><li>diff 应用 v0 = 整文件替换（Monaco 可撤销）；<strong>M5-8 已升级为逐块审阅</strong>（见第四节 M5 末尾）</li></ul>
+<h3>M5 打磨、扩展与分发（持续）—— <strong>✅ 全部完成（2026-12-07：M5-1～M5-9）</strong></h3>
+<p><strong>M5-1 通用 LSP 客户端 ⇒ 其他语言 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li>语言注册表 <code>languages/语言服务.json</code>：基石/Rust/Python/TS/JS/JSON/C/C++/Go 共 8 条，</li></ul>
+<p>每条 <code>名/id/后缀/命令/根标记/提示</code>。接一门语言 = 加一条 JSON，宿主与前端零改动 （<code>PANSHI_LANGS</code> 环境变量可指向第二份注册表，测试夹具就是这么挂的）</p>
+<ul><li>宿主 LSP 段整体重写为<strong>按语言分会话</strong>：<code>会话们</code> 字典 + 每会话缓冲/请求号/已开/根/错误行；</li></ul>
+<p>超时分档（jishi 5s/15s，其他 12s/45s）；<code>lsp.语言们</code> 用<strong>真跑一次 <code>--version</code></strong> 判可用</p>
+<ul><li>前端：6 个 provider（悬停/补全/跳转/签名/代码动作/重命名）对 <code>LSP_LANGS</code> 里每门语言注册；</li></ul>
+<p>语义令牌只给 jishi（其他语言图例未对齐，返回空 + 说明）；状态栏显示语言名 +「· 无语言服务」</p>
+<ul><li><strong>真机验收</strong>：<code>examples/多语言/rust演示/src/main.rs</code> 第 6 行 <code>let bad: i32 = &quot;not a number&quot;;</code></li></ul>
+<p>出现红色波浪线（rust-analyzer E0308），悬停/跳转/符号可用；夹具语言（自写最小 LSP 服务器） 全链路在 <code>tests/多语言_test.jsh</code> 里 2 个用例通过</p>
+<ul><li><strong>诚实边界</strong>：一个会话只认一个工程根（同工作区两个 cargo 工程时后者沿用前者）；</li></ul>
+<p>非 jishi 语言暂不做语义高亮；语言服务器首诊 16.5s（rust-analyzer 冷索引，见性能实录）</p>
+<p><strong>M5-2 插件体系 v1 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li>形态：<strong>子进程 + 一次性命令 + stdout 单个 JSON 契约</strong>（<code>{&quot;标题&quot;,&quot;文本&quot;,&quot;通知&quot;,&quot;打开&quot;}</code>）。</li></ul>
+<p>理由：0.3.9 <code>包.加载</code> 只在 Python 宿主可用（L-8 仍开），且子进程天然隔离、超时可杀</p>
+<ul><li><code>plugins/*.json</code> 清单 + <code>plugins/*.jsh</code> 入口；宿主 <code>插件.列表/插件.重扫/插件.调用</code>；</li></ul>
+<p>页面把插件命令 push 进命令面板（<code>插件：&lt;插件名&gt; · &lt;标题&gt;</code>）</p>
+<ul><li>自带两个示例：<code>行数统计</code>（行数/非空行/字符数/中文字数）、<code>待办清单</code>（扫 TODO/FIXME/待办，上限 300 条）</li><li><code>tests/插件_test.jsh</code> 通过（清单/入口/回执/缺文件兜错/未知插件拒绝/重扫/宿主存活）</li><li><strong>诚实边界</strong>：每个命令一次进程启动（无长驻、无 UI 扩展点）；无沙箱/权限声明；无版本约束求解</li></ul>
+<p><strong>M5-3 性能实录 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li>见 <a href="性能实录.md">性能实录.md</a>。要点：冷启动 270 ms / 常驻 24–39 MB / 静态检查 1700 行 78 ms；</li></ul>
+<p><strong>RPC p50 由泵间隔决定</strong>（30ms 拍 → 30.4ms；8ms 拍 → 10.5ms，代价空闲 CPU 2.8%）</p>
+<ul><li>已顺手收口两处：窗口泵 30→8ms、页面事件轮询 300→120ms</li><li>已把根本解法（可阻塞的 <code>HTTP服务端.处理一轮(等待毫秒)</code>）记入语言记录 P-1</li></ul>
+<p><strong>M5-4 语言服务预热 + 多工程根 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li><strong>多工程根</strong>：会话键从「语言 id」改成「<code>id@工程根</code>」——同一个工作区里两个 cargo 工程</li></ul>
+<p>各起一个 rust-analyzer、各出各的诊断（旧版后者只能沿用前者的根）。<code>lsp.会话</code> 现在返回 <code>键 / 语言 / 就绪 / 根 / 已开 / 错误 / 错误行</code></p>
+<ul><li><strong>initialize 异步化</strong>：<code>lsp启</code> 只负责拉进程 + 发 initialize，不再原地等回包；要用的能力</li></ul>
+<p>走 <code>lsp等到就绪</code>。这是预热能成立的前提（否则启动时每起一个会话就冻界面 45 秒）</p>
+<ul><li><strong>预热</strong>：开机扫工作区（≤4 层，跳过 node_modules/.git/.panshi/target/dist），按注册表的</li></ul>
+<p><code>根标记</code> 认工程根，逐拍拉起。<code>设置.json</code> 里 <code>&quot;预热&quot;: 假</code> 可关</p>
+<ul><li><strong>实测收益</strong>：打开 <code>examples/多语言/rust演示/src/main.rs</code> 到出现 E0308 红线</li></ul>
+<p><strong>16 462 ms → 61 ms</strong>（前提是 IDE 已启动到预热完成，冷索引改在后台发生）</p>
+<ul><li><code>tests/多语言_test.jsh</code> 新增「多工程根各起会话」用例（<code>examples/多语言/rust双工程/{甲,乙}</code>），</li></ul>
+<p>断言两个会话根不同、两个工程各自出诊断。3 个用例全过</p>
+<ul><li><strong>诚实边界</strong>：预热按目录标记猜根，认不出来就等第一次打开文件时再起；</li></ul>
+<p>会话总数有上限（见下一节，改为按语言配额 + 总上限）</p>
+<p><strong>M5-5 文档站 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li><code>docs/*.md</code> → 自带极简 Markdown 转换（标题/段落/列表/表格/围栏代码/引用/水平线/行内码/</li></ul>
+<p>粗体/链接）→ 基石 <code>站点.写站</code> 落盘（带指纹样式表 + sitemap）→ 同一个 HTTP 服务端在 <code>/文档/</code> 下伺服。<strong>没有引任何外部生成器</strong></p>
+<ul><li>7 页：首页（文档卡片 + 实测数字）+ 路径图 / 语言问题与期望 / 性能实录 / M0 / M1 / 语言卡</li><li>入口：命令面板「打开文档站」（重建 + 开浏览器）；RPC <code>文档.重建</code> / <code>文档.状态</code></li><li><code>tests/文档站_test.jsh</code> 通过（落盘、指纹样式、导航、Markdown 转换质量、越界拒绝、404 说明）</li><li><strong>诚实边界</strong>：Markdown 只支持上面那套子集（嵌套列表、脚注、HTML 内嵌都不支持）；</li></ul>
+<p>站点在首次访问/RPC 时整体重建（不做增量，7 页全量约 0.4 秒）； 没有搜索框、没有暗色主题</p>
+<p><strong>M5-4 收尾：预热额度按语言给 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li>注册表每条语言自带 <code>预热</code>：<code>假</code> / <code>真</code> / 数字（该语言最多预起几个会话）。</li></ul>
+<p>现值：jishi=真、rust=2、python=真、go=真、typescript/javascript/json/cpp=假 —— Node/Python 里一个 <code>package.json</code> 遍地都是，无脑预热等于开机就起一堆死进程</p>
+<ul><li>总数另有上限（<code>设置.json</code> 的 <code>预热上限</code>，默认 3），超了按队列截断，jishi 排最后</li><li>实测：<code>examples/多语言/rust双工程</code>（甲/乙）→ rust 2 会话 + jishi 1 会话，全部 <code>就绪</code>；</li></ul>
+<p>另造三个 Rust 工程（一/三/二）→ <strong>只起 2 个</strong>（额度生效），第三个留到真打开文件时再起</p>
+<p><strong>M5-6 多板接入 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li>新接 <code>boards/gd32f407.json</code>：GD32F407VET6 / cortex-m4f / Flash 512KB / RAM 192KB /</li></ul>
+<p>USART0(PA9-TX, PA10-RX) 115200 / LED PA0 高电平亮 / 砾参数 <code>gd32f407</code> / 烧录走 STM32CubeProgrammer(ST-Link，GD32 与 STM32 SWD 兼容)</p>
+<ul><li><strong>诚实边界</strong>：砾侧是 LI043 骨架（HSI 16MHz 未启 PLL、外设最小集），本机无板，</li></ul>
+<p>烧录与板级现象<strong>未实测</strong>，JSON 里显式记了 <code>状态</code> / <code>边界</code></p>
+<ul><li>新增 RPC <code>板卡.校验</code>：逐份读 <code>boards/*.json</code>，查必填字段（板卡/名/芯片/砾仓库板卡参数）、</li></ul>
+<p>JSON 语法、以及<strong>砾仓库里 <code>boards/&lt;参数&gt;</code> 是否存在</strong>（不存在则构建必失败）</p>
+<ul><li>上线第一跑就抓出存量 bug：<code>boards/esp32c3.json</code> 里 <code>&quot;D:\esp\esp-idf&quot;</code> 反斜杠没转义</li></ul>
+<p>⇒ 根本不是合法 JSON（IDE 之前用宽松读法没暴露）。已修成 <code>D:\\esp\\esp-idf</code></p>
+<ul><li><code>tests/板卡与分发_test.jsh</code>：3 张板全部可用、gd32 参数对得上、故意塞两张坏板（缺字段 / 语法错）</li></ul>
+<p>都必须被拦下——<strong>先删临时板再断言</strong>，失败也不留垃圾</p>
+<p><strong>M5-7 打包分发 + 自更新 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li><code>打包.做</code>：白名单（src/web/boards/languages/plugins/examples/docs/包.json）→ 复制到</li></ul>
+<p><code>.panshi/打包暂存</code> → 基石 <code>打包.生成</code> → <code>打包.校验</code> 回读。 <strong>为什么不直接从仓库打</strong>：<code>打包</code> 模块没有 <code>排除</code> 选项（实测 <code>{&quot;排除&quot;:[&quot;b&quot;]}</code> 无效）， 仓库里 <code>.panshi/设置.json</code> 存着 AI 明文密钥，直打必泄</p>
+<ul><li>产物：<code>磐石IDE-0.5.0-windows-x64.zip</code>，188 个文件 / 24.8 MB（大头是 Monaco 的 worker 与语言包），</li></ul>
+<p>打包耗时 4.6 ms（压缩由基石内部做）</p>
+<ul><li><code>更新.检查</code> / <code>更新.下载</code> / <code>更新.应用</code>：读 <code>更新源</code> 清单 → 版本比（点分整数）→ <code>网络.下载</code></li></ul>
+<p>原始字节 → <code>打包.校验</code> + <code>加密.文件摘要</code> 对 sha256 → <code>压缩.解压</code> 到 <code>.panshi/更新/解好</code></p>
+<ul><li>全链路实测：本地起一份清单指向 0.5.0 的包并声称最新 0.6.0 → <code>有新:true</code> → 下载 26,070,894 字节</li></ul>
+<p>→ 校验通过、sha256 相符 → 解出 189 个文件、入口在位</p>
+<ul><li><strong>诚实边界</strong>：<strong>不自动替换运行中的文件</strong>。换包必须退出 IDE 后覆盖——理由是 0.3.9 没有</li></ul>
+<p>&quot;替换后自我重启&quot;的语义，硬做会留下半新半旧的安装；<code>更新源</code> 属于装机属性， 工作区没配时回退读安装目录的 <code>.panshi/设置.json</code></p>
+<p><strong>M5-8 M4 遗留：AI diff 逐块审阅 —— ✅ 完成（2026-12-07）</strong></p>
+<ul><li>原来的 <code>aiAddApplyIfCode</code> 是「整文件替换」：AI 只改一行也要重写全文，看不见改在哪、也没法只收一半</li><li>现在：行级 LCS（&gt;400 万格就退化成一块，宁粗不卡）→ 变更块（相距 ≤4 行自动合并）→</li></ul>
+<p>每块带前后 2 行上下文、单独「接受/跳过」、底部「应用接受的块」→ 重建全文<strong>一次性写入</strong> （一个 Ctrl+Z 整体撤销）</p>
+<ul><li>顺手修掉一个真 bug：<code>aiExtractCode</code> 把围栏前的换行也算进了代码，</li></ul>
+<p>每次应用都往文件末尾多塞一个空行（<code>tests/前端_diff_面板_test.js</code> 里「与当前文件一致」用例暴露）</p>
+<ul><li>测试两层：<code>tests/前端_diff_test.js</code>（纯函数 20 条：改/插/删/合并/退化/末尾换行）、</li></ul>
+<p><code>tests/前端_diff_面板_test.js</code>（假 DOM 跑真实面板装配 16 条：块数、跳过、只应用部分、 全跳过拒绝、无差异不建面板、来回收起）</p>
+<ul><li><strong>诚实边界</strong>：块级粒度是&quot;行&quot;，不做词级/字符级高亮；面板样式只经过静态检查，</li></ul>
+<p><strong>没有真机截图确认</strong>（触发它需要一次真实的 AI 回复）</p>
+<p><strong>M5-9 干净机器首启演练 —— ✅ 完成（2026-12-07）</strong></p>
+<p>演练方式：把 <code>dist/磐石IDE-0.5.0-windows-x64.zip</code> 解到 <code>D:\实验安装目录</code>（<strong>目录为空、无 <code>.panshi</code></strong>）， 双击式启动 <code>启动.cmd</code>，全程只看包里那份代码。</p>
+<table><thead><tr><th>检查项</th><th>结果</th></tr></thead><tbody><tr><td>解压</td><td>190 个文件 / 24.9 MB，无 <code>.panshi</code> 残留</td></tr><tr><td>首启（经 <code>启动.cmd</code> 无窗口）</td><td><code>/ready</code> 200，<strong>783 ms</strong>（含 cmd 外壳；进程直启 270 ms）</td></tr><tr><td>首启（带窗口）</td><td>窗口标题「磐石 IDE — 实验安装目录」，工具栏 / 资源管理器 / 底部面板正常渲染（截图见 <code>dist/首启截图.png</code>）</td></tr><tr><td>首启内存</td><td>宿主 27.9 MB + jishi 语言会话 11.6 MB ≈ <strong>39.5 MB</strong></td></tr><tr><td>首次设置落盘</td><td><code>.panshi/设置.json</code> 415 字节，键齐全（更新源 / 预热 / 预热上限 都在里面）</td></tr><tr><td><code>板卡.校验</code></td><td>3 张板全部可用</td></tr><tr><td><code>更新.检查</code></td><td>正确回「没有配置更新源」，并指路到装机的那份 <code>设置.json</code></td></tr><tr><td>文档站</td><td>首次访问 <code>/文档/</code> 生成 9 个文件、<code>文档.状态</code> 随后 <code>建:true 页数:7</code></td></tr><tr><td>安装目录里自举打包</td><td><code>打包.做</code> 成功，189 文件 / 24.8 MB（同仓库内一致）</td></tr></tbody></table>
+<p><strong>演练抓到 3 个真问题（都已修）</strong>：</p>
+<ol><li><strong>分发包没有启动器</strong> —— 宿主拿「启动时的当前目录」当安装根，干净机器上的人只能自己</li></ol>
+<p><code>cd</code> 过去再敲 <code>jishi src/主程序.jsh</code>。补 <code>启动.cmd</code>（<code>cd /d %~dp0</code> + 透传参数 + <code>jishi</code> 缺失时给人话）。</p>
+<ol><li><strong>首次启动就为示例工程起两个 rust-analyzer</strong> —— 包里自带 <code>examples/多语言/rust双工程</code>，</li></ol>
+<p>预热扫描把它当用户工程：实测 <strong>2 × 404 MB + 18 秒 CPU</strong>，用户还没打开任何文件。 修复：预热的跳过表加上 <code>examples/示例/venv/build/out/__pycache__</code>。修后首启只有 jishi 会话，rust 进程数为 0。</p>
+<ol><li><strong><code>启动.cmd</code> 用 UTF-8 写、cmd 按 GBK 解析</strong> —— 中文 <code>echo</code> 行被拆成半行，直接报</li></ol>
+<p><code>&#x27;基石语言运行时需要先装，并把&#x27; is not recognized</code>。改为 GBK(936) 落盘 + ASCII 标签。</p>
+<p><strong>诚实边界</strong>：<code>--停文件</code> 只对无窗口测试模式生效（窗口模式关闭要靠关窗）； 演练机已有 jishi 在 PATH、已有 rust-analyzer 组件，<strong>没验证「全新机器从零装运行时」那一段</strong>； 窗口首启的空编辑器区没有任何欢迎页/最近项目（纯空白），算 UX 欠账。</p>
+<p><strong>M5 剩余</strong></p>
+<ul><li>全新机器从零演练（无 jishi、无 rust-analyzer、无 WebView2 的裸机）</li><li>正式发布通道（把 <code>更新源</code> 指到真实地址、签名校验）——机制已通，缺托管</li><li>安装器：<code>打包.安装包</code>(自解压存根) 已可用，尚未接进 <code>打包.做</code></li><li>首启欢迎页（空工作区时给「打开文件夹 / 最近 / 文档站」三个入口）</li></ul>
+<hr>
+<h2>五、语言升级并行轨道</h2>
+<p>IDE 开发全程记录语言缺口 → <a href="语言问题与期望.md">语言问题与期望.md</a>。优先级与解锁关系 （<strong>2026-12-07 随基石 0.3.9 发布复核更新</strong>，逐条落地证据见语言记录末节「0.3.9 复核与 M5 实测记录」）：</p>
+<table><thead><tr><th>优先级</th><th>条目</th><th>解锁什么</th><th>状态</th></tr></thead><tbody><tr><td><strong>P0</strong></td><td>L-1 长驻子进程句柄 + 交互管道</td><td>LSP/DAP 接入、串口监视原生化、MCP host、AI agent</td><td>✅ 已落地（0.3.6 M217），实测 V2</td></tr><tr><td><strong>P0</strong></td><td>L-2 宿主↔页面双向 RPC</td><td>事件推送替代轮询、诊断推送、构建进度推送</td><td>⚠️ <strong>0.3.9 语义变更（破坏性）</strong>：改成派发到页面 <code>窗口.当</code> 注册表，纯 JS 页面收不到且<strong>静默丢</strong>。IDE 退回自建事件队列 + 轮询（语言记录第二节）</td></tr><tr><td><strong>P0</strong></td><td>L-3 HTTP服务端非阻塞</td><td>构建/下载不阻塞服务循环；窗口同进程共存</td><td>✅ 已落地（0.3.6 M218 启动非阻塞），实测 V1，<strong>IDE 已迁移</strong>（长活走 进程.启动 异步化；宿主侧后台任务槽仍值得提）</td></tr><tr><td><strong>P0</strong></td><td>L-10 窗口消息泵与阻塞服务互斥</td><td>单进程壳成立；任务栏进度/询问关闭/几何记忆回宿主</td><td>✅ 已落地（0.3.6 M221 窗口.常驻），实测 V1，<strong>IDE 已迁移</strong></td></tr><tr><td><strong>P0</strong></td><td>L-13 进程字节级读（LSP/DAP 分帧）</td><td>lsp/dap 直连拆行桥</td><td>✅ 已落地（0.3.9），<strong>M5-1 已用</strong>：LSP <code>Content-Length</code> 分帧直连，行桥退役</td></tr><tr><td>P1</td><td>L-4 串口模块</td><td>串口监视原生、板卡探测</td><td>✅ 已落地（0.3.7 M232），<strong>IDE 已迁移</strong>（PS 助手删除）</td></tr><tr><td>P1</td><td>L-5 HTTP 客户端流式/SSE</td><td>AI 流式输出</td><td>✅ 已落地（0.3.6 M219），实测 V4b，M4 直接用</td></tr><tr><td>P1</td><td>L-6 文件监视事件</td><td>外部改动即时刷新</td><td>✅ 已落地（0.3.7 M233），<strong>IDE 已迁移</strong>（树自动刷新）</td></tr><tr><td>P1</td><td>L-11 执行详细 argv 形态 + 输出编码</td><td>数百种 CLI 包装免引号坑</td><td>✅ 已落地（0.3.6 M219），实测 V3，<strong>IDE 已迁移</strong></td></tr><tr><td>P1</td><td>L-12 HTTP服务端字节正文</td><td>二进制资产伺服（字体/图片/wasm）</td><td>✅ 已落地（0.3.6 M219），实测 V4a</td></tr><tr><td><strong>P1</strong></td><td><strong>L-14 子进程 stderr 抽干 / 非阻塞读错误</strong></td><td>长日志子进程（语言服务器、编译器）不因管道满而卡死</td><td>🆕 待提。M5-1 实测 rust-analyzer 被 64KB 管道卡死，现每拍抽 20 行绕过</td></tr><tr><td><strong>P1</strong></td><td><strong>P-1 可阻塞的 <code>HTTP服务端.处理一轮(等待毫秒)</code></strong></td><td>RPC 延迟从「一个泵间隔」降到 1ms 级、空闲 CPU 归零</td><td>🆕 待提。数据见 <a href="性能实录.md">性能实录.md</a></td></tr><tr><td>P2</td><td>L-7 用户 FFI</td><td>原生性能热点、ST-Link API 直调</td><td>✅ 已落地（0.3.7 M236）；IDE 暂不需要，未接</td></tr><tr><td>P2</td><td>L-8 动态加载/插件求值</td><td>真插件体系</td><td>🟡 <strong>仍开</strong>：<code>包.加载</code> 仅 Python 宿主可用，IDE 跑 Rust 宿主 ⇒ M5-2 插件走子进程形态</td></tr><tr><td>P2</td><td>L-9 窗口事件载荷 JSON 化</td><td>菜单/拖放带结构化数据</td><td>✅ 已落地（0.3.6 M218 拖放 JSON 化；菜单/托盘保持单值动作名，D123 取舍）</td></tr><tr><td>P2</td><td><strong>O-12 读块小数超时</strong></td><td>超时语义不伪装</td><td>❌ 仍在（0.3.9 复测：小数超时截断成 0 = 死等）</td></tr><tr><td>P2</td><td><strong>O-13 未知模块成员不报错</strong></td><td>手滑（如 <code>路径.目录名</code>）能被静态检查挡下</td><td>🆕 待提。<code>源码静态检查</code> 对不存在的内置成员返回 <code>issues: []</code></td></tr><tr><td>P2</td><td><strong>O-16 <code>文本.去空白</code> 只在方法里</strong></td><td>卡里模块表与方法表互相指路，少一类&quot;找不到函数&quot;</td><td>🆕 待提。M5-7 实测 <code>文本库.去空白</code> E0302，<code>文本(x).去空白()</code> 才对</td></tr><tr><td>P2</td><td><strong>O-17 <code>打包</code> / <code>压缩</code> 分工易读串</strong></td><td>自更新的解压/清单不再靠猜</td><td>🆕 待提。<code>打包.解压</code> 不存在（在 <code>压缩</code>）；<code>打包.清单</code> 只吃目录</td></tr><tr><td>P2</td><td><strong>O-18 <code>网络.获取</code> 抓二进制静默损坏</strong></td><td>下载 zip/图片不再&quot;看着成功、校验才炸&quot;</td><td>🆕 待提。改用 <code>网络.下载</code>；期望 <code>获取</code> 对非文本正文报错指路</td></tr><tr><td>P3</td><td><strong>P-7 <code>打包</code> 缺 <code>排除</code></strong></td><td>打分发包不必先整树复制一份暂存</td><td>🆕 待提。<code>{&quot;排除&quot;:[...]}</code> 实测无效，现用白名单复制绕过</td></tr></tbody></table>
+<p><strong>协作方式</strong>：每条记录含场景/现状证据/期望 API 草案/现用变通/状态。用户升级基石后，IDE 侧按「变通→原生」迁移并回写状态。D80（不做语言级线程）是有意决策，L-3 以「宿主侧后台任务槽」形态提，不要求通用线程。</p>
+<hr>
+<h2>六、风险与诚实边界</h2>
+<table><thead><tr><th>风险</th><th>应对</th></tr></thead><tbody><tr><td>砾仅单板，「多板一键」短期是空话</td><td>D8：抽象先行、F103 做深；多板明确标注依赖上游，不假装</td></tr><tr><td>ST/Silabs 官网下载可能有登录/邮件门槛</td><td>D9：M3 实测每条下载链路；门槛场景做「引导+接管」，不做假全自动</td></tr><tr><td>无进程句柄 ⇒ LSP/DAP/串口受制</td><td>~~0.3.4 时代假设~~ <strong>已解除</strong>（0.3.6 <code>进程</code> 模块落地）；LSP/DAP 分帧残留 L-13（行桥变通已验证，拆除条件写明）</td></tr><tr><td>阻塞式 HTTP 服务 ⇒ 构建时 UI 冻结</td><td><strong>已根治</strong>（0.3.6 启动非阻塞 + 常驻泵，单进程壳实测 V1）；RPC 处理函数内不做长活——构建/下载走 <code>进程.启动</code> + 常驻拍轮询</td></tr><tr><td>Windows 命令行引号/编码坑（O-1/O-2）</td><td>M0 钉死行为；工具调用优先直接 exe + 参数数组形态，PS 包装统一设 OutputEncoding</td></tr><tr><td>中文路径 MinGW 链接失败</td><td>D3 工具链 ASCII 区；M0/M1 双重实测</td></tr><tr><td>Monaco 体积与 WebView2 依赖</td><td>Win10 1803+/Win11 预装 WebView2；缺失时明确提示装 Evergreen（基石窗口模块已有此行为）；Monaco 本地伺服不走 CDN</td></tr><tr><td>真机烧录/电气行为 CI 测不了</td><td>判据里明写真机验收项；提供环境体检报告 + 串口日志辅助远程排查</td></tr><tr><td>IDE 自身性能（基石解释执行）</td><td>核心逻辑避开热路径（编辑器渲染全在 Monaco/JS）；实测公布；必要时热点等 JIT 扩展（官方 0.4 方向）</td></tr></tbody></table>
+<hr>
+<h2>七、工程约定</h2>
+<h3>7.1 目录规划</h3>
+<pre><code>磐石 IDE/
+├── docs/                  # 路径图、语言记录、M0 验证报告、设计决策
+├── src/                   # 基石宿主核心（全 .jsh）
+│   ├── 主程序.jsh          # 入口：配置→窗口→HTTP服务→RPC循环
+│   ├── rpc/               # 分发、事件队列
+│   ├── 文件服务/
+│   ├── 语言服务/           # 静态检查/LSP/DAP 客户端
+│   ├── 构建编排/           # 基石运行测试、砾流水线
+│   ├── 嵌入式/             # 板卡注册表、工具链、驱动、烧录、串口
+│   ├── ai/
+│   └── 配置/
+├── web/                   # Monaco + 工作台 UI（JS/TS，本地伺服）
+├── boards/                # 板卡定义 JSON（F103 首发）
+├── helpers/               # 变通桥（Node stdio 中继、PS 串口助手）——L-1 落地后拆除
+├── tests/                 # *_test.jsh（jishi 测试）+ 端到端脚本
+├── examples/              # 基石样例工程、砾点灯/PWM/OLED/ADC
+├── vendor/                # 下载缓存（工具链/驱动，ASCII 路径另行布置到 C:\panshi）
+└── 包.json                # jishi 包清单（打包分发用）</code></pre>
+<h3>7.2 开发约定</h3>
+<ul><li><strong>代码风格</strong>：遵循基石语言卡与格式化器（<code>jishi 格式化 --check</code> 全绿作为 CI 判据，学基石仓库「自己的 examples 必须本来就合规」）</li><li><strong>测试</strong>：核心逻辑配 <code>*_test.jsh</code>（基石测试框架：用例/每例前/相等/抛出…）；RPC 层端到端断言；真机项单列</li><li><strong>报错文化</strong>：所有面向用户的错误给「怎么改」（基石 E2010 修法提示同款风格）</li><li><strong>实测文化</strong>：性能/延迟/尺寸一律实测公布，不达标如实写</li><li><strong>自举纪律</strong>：IDE 开发中撞到的每个语言缺口当天进语言记录；变通桥必须 documented + 有拆除条件</li><li><strong>版本跟随</strong>：包.json 声明基石版本依赖（M201 三条路校验机制），语言升级后跑下游回归</li></ul>
+<hr>
+<h2>八、立即下一步</h2>
+<ol><li>~~用户确认路径图~~（已定）→ ~~M0~~（✅ 2026-11-17）→ ~~M1~~（✅ 2026-11-17）→ ~~0.3.6 迁移~~（✅ 2026-11-22）→ ~~M2~~（✅ 2026-11-22）</li><li><strong>M3 核心完成</strong>（全程 GUI 验收通过，见第四节）：剩余尾巴——构建体积显示修复、板卡选择 UI 扩展（多板就绪时）、LED 真机目视确认（用户下次上手看一眼 PC13）</li><li>~~M4 AI 助手~~（✅ 2026-11-28 核心完成：页面直连流式 + 语言卡切换 + diff 应用；<strong>逐块 diff 审阅已于 M5-8 补齐</strong>，历史落盘仍未做）</li><li>向上游正式提 <strong>L-13</strong>（进程字节级读 / lsp-dap 行分帧，附最小复现 <code>verify036/</code> 与行桥）；顺带回写语言记录 0.3.6 复核结果</li></ol>
+</main>
+<footer>t</footer>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>磐石 IDE 性能实录（M5-3）</title>
+<link rel="stylesheet" href="style.7e6f0ed7.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">磐石 IDE<span>基石语言写的桌面工作台</span></div>
+  <nav><a href="index.html">首页</a><a href="0.1.1-路径图.html">磐石 IDE 0.1.1 路径图</a><a href="M0验证报告.html">M0 技术验证报告</a><a href="M1验收报告.html">M1 工作台骨架 验收报告</a><a class="now" href="性能实录.html">磐石 IDE 性能实录（M5-3）</a><a href="语言卡-0.3.12.html">基石（jishi）语言卡 v0.3.12（94b79abb）</a><a href="语言卡-0.3.9.html">基石（jishi）语言卡 v0.3.9（a3dcb0a4）</a><a href="语言卡-0.4.0.html">基石（jishi）语言卡 v0.4.0（9e3740f0）</a><a href="语言问题与期望.html">语言问题与期望记录</a><a href="路径图.html">磐石 IDE 路径图</a></nav>
+</header>
+<main>
+<h1>磐石 IDE 性能实录（M5-3）</h1>
+<blockquote>原则同基石：<strong>没测的不写，测了不好看也照写</strong>。 全部数据为本机实测（Windows 10/11 x64，jishi 0.3.9 <code>a3dcb0a4</code>，2026-12-07）。 复现脚本在 <code>.panshi/perf/</code>（perf2.ps1 走 keep-alive HttpClient，perf3.ps1 测语言服务首诊）。</blockquote>
+<h2>一、结论先给</h2>
+<table><thead><tr><th>指标</th><th>实测</th><th>评价</th></tr></thead><tbody><tr><td>冷启动到可服务（无窗口）</td><td><strong>270 ms</strong></td><td>好。单进程无依赖，比 Electron 系低一个数量级</td></tr><tr><td>宿主常驻内存（无窗口 / 有窗口）</td><td><strong>24.3 MB / 39.3 MB</strong></td><td>好。有窗口那档含一个 rust-analyzer 会话</td></tr><tr><td>RPC 延迟 p50 / p95（无窗口，keep-alive）</td><td><strong>10.9 / 11.5 ms</strong></td><td>可用，但<strong>延迟由泵间隔决定</strong>，不是网络或解析</td></tr><tr><td>RPC 延迟 p50 / p95（窗口，30ms 拍）</td><td>30.4 / 60.8 ms</td><td><strong>差</strong>，一次补全要等两拍。已改为 8ms 拍</td></tr><tr><td>RPC 延迟 p50 / p95（窗口，8ms 拍）</td><td><strong>10.5 / 21.0 ms</strong></td><td>可接受。代价见下条</td></tr><tr><td>空闲 CPU（窗口 8ms 拍）</td><td>0.28 s / 10 s ≈ <strong>2.8%</strong></td><td>偏高（笔记本上是电）。语言侧给「可阻塞的 处理一轮」后能归零</td></tr><tr><td>读 2000 行 / 27.1 KB</td><td>11.3 ms</td><td>与空 RPC 同量级，读盘不是瓶颈</td></tr><tr><td>读 20000 行 / 310.3 KB</td><td>13.8 ms</td><td>线性部分极小</td></tr><tr><td><code>源码静态检查</code> 1700 行源文件</td><td><strong>78 ms</strong></td><td>好。含进程启动</td></tr><tr><td>rust-analyzer 首次错误诊断到达</td><td><strong>16.5 s</strong></td><td>慢，但这是 rust-analyzer 冷索引的成本，不是 IDE 的</td></tr><tr><td>同上，<strong>开预热后</strong>（M5-4）</td><td><strong>61 ms</strong></td><td>索引挪到后台，打开即见红线</td></tr></tbody></table>
+<h2>二、最要紧的一条：RPC 延迟 = 泵间隔</h2>
+<p>单进程壳的全部回调都在 <code>一拍()</code> 里跑：<code>服.处理一轮()</code> → <code>lsp每拍()</code> → <code>dap每拍()</code> → … 没有请求时，<code>一拍()</code> 立刻返回，然后睡到下一拍。于是<strong>每个 RPC 都要等最多一个拍间隔</strong>， 延迟分布直接是间隔的形状：</p>
+<table><thead><tr><th>拍间隔</th><th>平均</th><th>p50</th><th>p95</th><th>最大</th></tr></thead><tbody><tr><td>30 ms（原值）</td><td>33.8</td><td>30.4</td><td>60.8</td><td>61.4</td></tr><tr><td>8 ms（现值）</td><td>11.9</td><td>10.5</td><td>21.0</td><td>21.0</td></tr><tr><td>无窗口模式 10 ms 睡</td><td>10.9</td><td>10.9</td><td>11.5</td><td>11.8</td></tr></tbody></table>
+<p><strong>这不是 HTTP 的 10ms，是「等下一拍」的 10ms。</strong> 证据：<code>fetch</code> 走 keep-alive、 小响应（<code>lsp.会话</code> 回 40 字节），宿主侧处理是微秒级；把间隔从 30 降到 8，p50 就跟着从 30 掉到 10.5 —— 延迟跟着间隔走，说明卡在调度上。</p>
+<h3>已做的两处收口</h3>
+<ol><li><code>窗口.常驻(一拍, 8)</code>（原 30）：p50 30.4 → 10.5 ms。代价是空闲 CPU 2.8%（每拍约 0.22 ms 的工作，</li></ol>
+<p>125 拍/秒）。拍内工作是 <code>处理一轮 + 4 个每拍</code>，8ms 下 CPU 大致是间隔的倒数关系。</p>
+<ol><li>页面 <code>拉事件</code> 轮询 300 → 120 ms：宿主→页面的<strong>所有</strong>推送（诊断、文件树、运行输出）都走这条队列，</li></ol>
+<p>300ms 时&quot;保存 → 问题面板出现红线&quot;肉眼可感滞后。120ms 下每次取空约 10 ms，空转开销可忽略。</p>
+<h3>真正的解法在语言侧（已记入语言记录 P1）</h3>
+<p><code>HTTP服务端.处理一轮()</code> 是<strong>非阻塞轮询</strong>，所以宿主只能靠睡。如果能给一个</p>
+<pre><code class="jishi">HTTP服务端.处理一轮(等待毫秒 = 0)   # &gt;0 时在有连接/有数据前阻塞，最多等这么久</code></pre>
+<p>宿主就能写成 <code>服.处理一轮(50)</code>：空闲时<strong>彻底不转</strong>（CPU 归零），有请求时<strong>立刻醒</strong>（延迟 1ms 级）， 拍间隔只留给 <code>lsp每拍</code> 这类必须周期的活。这条兑现后，8ms 拍这个折中可以退回 20~30ms。</p>
+<h2>三、内存</h2>
+<table><thead><tr><th>形态</th><th>工作集</th><th>私有</th></tr></thead><tbody><tr><td>无窗口（空工作区）</td><td>24.3 MB</td><td>~15 MB</td></tr><tr><td>窗口 + rust 会话 + 一个 .rs 打开</td><td>39.3 MB</td><td>—</td></tr></tbody></table>
+<p>分档没细拆（窗口/页面/语言会话各占多少要单测），但 40 MB 以内对&quot;IDE&quot;这个品类是硬优势， 写进对外的性能页没有压力。</p>
+<h2>四、大文件</h2>
+<p><code>.panshi/perf/两千行.jsh</code>（2000 行 / 33.8 KB 文件，正文 27.1 KB）与 <code>两万行.jsh</code>（20000 行 / 377.8 KB，正文 310.3 KB）， <code>fs.read</code> 各 5 次取中位：<strong>11.3 ms / 13.8 ms</strong>。</p>
+<p>结论：<strong>宿主侧读文件不是瓶颈</strong>，20000 行也只比空 RPC 多 3 ms。编辑器的成本在页面（Monaco 建 model + 语法着色 + 语言服务首次分析），不在这一层。所以 M5 不需要给 <code>fs.read</code> 加分块/流式——除非将来做 百万行日志。</p>
+<h2>五、语言服务首诊</h2>
+<p><code>examples/多语言/rust演示</code>（单 crate、零依赖、9 行 main.rs）：</p>
+<ul><li><code>lsp.open</code> 发出 → 第一条 <code>publishDiagnostics</code> 带 error 到达：<strong>16.5 s</strong></li><li>期间 stderr 有 <code>WARN notify error: Input watch path is neither a file nor a directory.</code>（rust-analyzer 自己的告警，不影响结果）</li><li>第二条诊断（带完整 message）随后到达，同一次分析内</li></ul>
+<p>16.5 s 基本全是 rust-analyzer 冷启动 + cargo metadata + 索引的时间。IDE 侧能做的只有： <strong>打开文件时就把会话拉起来（预热）</strong>，而不是等第一次悬停才启动。</p>
+<p><strong>M5-4 已做</strong>：开机扫工作区、按 <code>根标记</code> 认工程根、最多起 3 个会话（initialize 异步化， 不冻界面）。同一份 <code>src/main.rs</code>，预热完成后再打开 → 第一条 error 诊断 <strong>61 ms</strong>。 冷索引的 16 秒并没有消失，只是搬到了「用户还在看文件树」的时候。</p>
+<p>顺带钉一个行为：<strong>宿主 <code>app.打开文件</code> 不启动语言服务</strong>——它只入队推送，<code>lsp.open</code> 由页面在 <code>openFile()</code> 里发。无窗口模式下因此拿不到任何诊断（这就是 perf3 第一版量出 <code>-1</code> 的原因）。 这不是 bug（分层如此），但要在 RPC 文档里写清，否则下一个测性能的人还会踩。</p>
+<h2>六、打包与预热额度（M5-6/M5-7 补测）</h2>
+<table><thead><tr><th>指标</th><th>实测</th><th>说明</th></tr></thead><tbody><tr><td>打包 188 文件 / 24.8 MB（含白名单复制）</td><td><strong>4.6 ms</strong></td><td><code>打包.生成</code> + <code>打包.校验</code> 全流程；压缩由基石内部做，比预期快两个数量级</td></tr><tr><td>回读校验（188 条 sha256）</td><td>同一次调用内</td><td><code>打包.校验</code> 逐条比对，<code>问题们</code> 为空</td></tr><tr><td>自更新下载 26.1 MB（本机 http 源）</td><td>落到 <code>.panshi/更新/</code></td><td><code>网络.下载</code> 原始字节 + <code>加密.文件摘要</code> 对 sha256，全程无手写解析</td></tr><tr><td>预热按语言配额（rust=2）</td><td>3 个 cargo 工程 → <strong>只起 2 个会话</strong></td><td>第三个留到真打开文件时再起；jishi 会话排最后，总上限 3</td></tr></tbody></table>
+<h3>干净安装首启（M5-9 实测，<code>D:\实验安装目录</code>）</h3>
+<table><thead><tr><th>指标</th><th>实测</th><th>说明</th></tr></thead><tbody><tr><td>解压 → 首启 <code>/ready</code> 200</td><td><strong>783 ms</strong></td><td>经 <code>启动.cmd</code>（多一层 cmd 外壳）；直启 jishi 是 270 ms</td></tr><tr><td>首启常驻内存</td><td><strong>39.5 MB</strong></td><td>宿主 27.9 + jishi 语言会话 11.6</td></tr><tr><td>首启起的语言进程</td><td>jishi 1 个，rust-analyzer <strong>0 个</strong></td><td>修复前是 2 个 rust-analyzer</td></tr><tr><td>修复前那 2 个 rust-analyzer 的代价</td><td><strong>404 MB + 406 MB，各 9.2 秒 CPU</strong></td><td>纯为包内 <code>examples/多语言/rust双工程</code> 付的账</td></tr></tbody></table>
+<p><strong>这一条是本次演练最值钱的发现</strong>：预热原本只跳过 <code>node_modules/.git/.panshi/target/dist</code>， 而分发包自带示例工程，于是&quot;刚装好、什么都没打开&quot;就先烧掉 810 MB 和 18 秒 CPU。 现在跳过表加了 <code>examples/示例/venv/build/out/__pycache__</code>。</p>
+<p>打包的 24.8 MB 里 Monaco 占绝对多数（<code>web/vs/assets/ts.worker</code> 单个 7.0 MB、 <code>ts.worker.js</code> 6.7 MB、<code>editor</code> 2.5 MB）。要瘦身只有两条路：删未用语言 worker、 或者只发 zh-cn 语言包——都不影响宿主那 200 KB 级别的脚本体积。</p>
+<h2>七、复现方法</h2>
+<pre><code class="powershell"># 无窗口基线 + keep-alive RPC 延迟 + 大文件读 + 内存
+pwsh -NoProfile -File .panshi/perf/perf2.ps1
+
+# 语言服务首次诊断到达时间（需要 rust-analyzer 可用）
+pwsh -NoProfile -File .panshi/perf/perf3.ps1
+
+# 打包（走宿主 RPC，产物在 .panshi/分发/）
+#   POST http://127.0.0.1:端口/rpc  {&quot;method&quot;:&quot;打包.做&quot;,&quot;params&quot;:{}}</code></pre>
+<p>注意 <code>lsp.诊断取</code> 是<strong>取空</strong>语义，会和页面抢诊断 —— 只用它做测量，别在页面开着的时候用。</p>
+<h2>八、还没测的（诚实边界）</h2>
+<ul><li>页面侧指标：Monaco 首屏渲染、20000 行文件的着色耗时、输入延迟（需要页面里打点 + DevTools，本轮没做）</li><li>砾嵌入式编译链路的耗时（M3 时代测过单次构建，M5 没重测）</li><li>多语言会话并存时的内存（同时开 jishi + rust + python 三会话）——64 位下应该不成问题，但没数据</li><li>长时间运行的内存曲线（泄漏）：跑 1 小时后再看工作集，本轮没做</li><li>打包后的<strong>干净机器首启</strong>：已完成（见上表，M5-9）。仍未做的是<strong>裸机</strong>（无 jishi / 无 rust-analyzer / 无 WebView2）</li></ul>
+<hr>
+<h2>九、M7（基石 0.4.0）前后对比（2026-12-19）</h2>
+<table><thead><tr><th>指标</th><th>之前（0.3.12 / 0.6.0）</th><th>M7（0.4.0 / 0.7.0）</th><th>手段</th></tr></thead><tbody><tr><td><code>环境体检</code> 一轮</td><td>0.363–0.477 s</td><td><strong>0.130–0.134 s</strong></td><td>串口枚举改 <code>串口.列出()</code>（去 powershell 子进程）</td></tr><tr><td><code>lsp.语言们</code></td><td>1.227 s（串行逐个 <code>--version</code>）</td><td><strong>0.38–0.42 s</strong>（快档）</td><td>两批 <code>系统.并行执行</code>（where 批 + 版本批）；慢档 4.09 s 是 rust-analyzer 自身启动慢（串行同样 4.09 s）</td></tr><tr><td>stderr 空转 50 次</td><td><code>读错误行(…, 0.001)</code> 0.769 s</td><td><strong>0.00033 s</strong></td><td><code>进程.读错误块(句柄, 65536, 0)</code> 非阻塞</td></tr><tr><td>前端 boot</td><td>串行 <code>await</code> 4 个 RPC</td><td><code>Promise.all</code> 并行</td><td><code>web/app.js</code></td></tr><tr><td>推送延迟</td><td>0–120 ms（120 ms 轮询）</td><td>轮询兜底仍在（0–120 ms）</td><td>0.4.0 <code>窗口.调用页面</code> 即时唤醒在真实窗口未验证成功，见语言记录</td></tr><tr><td>窗口位置</td><td>每次重新居中</td><td>恢复上次 x/y/最大化</td><td>每 100 拍 <code>窗口.读几何</code> 存 <code>设置.json</code>，启动 <code>设位置/最大化</code></td></tr></tbody></table>
+<p>说明：本轮窗口环境受限（桌面控制工具不可用），窗口内前端耗时/首屏未量化，只有宿主侧 RPC 与探针数据。</p>
+</main>
+<footer>磐石 IDE · 文档由「站点」模块在 IDE 内即时生成 · 基石 0.3.9</footer>
+</body>
+</html>
