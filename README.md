@@ -18,7 +18,7 @@
 ## 安装（Windows x64）
 
 1. 安装基石语言 0.4.0 及以上，并确保 `jishi` 在 `PATH` 里（`jishi --version` 能跑）
-2. 前往 [Releases](../../releases) 下载最新版 `磐石IDE-<版本>-windows-x64.zip`
+2. 前往 [Releases](../../releases) 下载最新版 `PanshiIDE-<版本>-windows-x64.zip`
 3. 解压到任意目录，双击其中的 `启动.cmd`
 
 环境要求：Windows 10 1803+ / Windows 11（自带 WebView2 运行时）；Rust / Python 等外部语言服务是可选的，没装不影响使用。
