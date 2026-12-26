@@ -170,3 +170,25 @@ body { display: flex; flex-direction: column; background: #1e1e1e; color: #ccccc
 #welcome .wel-item .dim { color: #858585; font-size: 11px; margin-left: 6px; }
 #welcome .wel-empty { color: #6f6f6f; font-size: 12px; padding: 4px 6px; }
 #welcome .wel-tips { margin-top: 22px; color: #6f6f6f; font-size: 11px; border-top: 1px solid #2d2d2d; padding-top: 10px; }
+
+/* ── 0.1.1-C 欢迎页环境体检摘要条 ─────────────────────────────── */
+#welcome .wel-env { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; font-size: 12px; }
+#welcome .wel-env:empty { display: none; }
+#welcome .wel-env .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; background: #2a2d2e; color: #b5b5b5; border: 1px solid #3c3c3c; cursor: pointer; }
+#welcome .wel-env .chip:hover { background: #33383a; }
+#welcome .wel-env .chip.ok { color: #89d185; }
+#welcome .wel-env .chip.warn { color: #f0c674; border-color: #6b5620; background: #3a3020; cursor: default; }
+#welcome .wel-env .chip.bad { color: #f48771; border-color: #6b2f24; background: #3a2220; cursor: default; }
+#welcome .wel-env .guide { width: 100%; color: #f0c674; font-size: 12px; line-height: 1.5; }
+
+/* ── 0.1.1-B/F 设置页新增行 ───────────────────────────────────── */
+#settings-box { max-height: 86vh; overflow: auto; }
+#settings-box .set-row { align-items: center; flex-wrap: wrap; margin-top: 8px; }
+#settings-box .set-note { color: #9d9d9d; font-size: 12px; }
+#settings-box .set-note.ok { color: #89d185; }
+#settings-box .set-note.bad { color: #f48771; }
+#settings-box .set-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 12px; color: #bbbbbb; }
+#settings-box .set-list .row { display: flex; gap: 6px; align-items: baseline; margin-top: 0; }
+#settings-box .set-list .st-ok { color: #89d185; }
+#settings-box .set-list .st-bad { color: #f48771; }
+#settings-box .set-list .st-dim { color: #858585; }

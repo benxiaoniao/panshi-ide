@@ -1,0 +1,8 @@
+{
+  "最新": "0.1.1",
+  "包": "https://github.com/benxiaoniao/panshi-ide/releases/download/v0.1.1/PanshiIDE-0.1.1-windows-x64.zip",
+  "sha256": "843B4259B35087E8E6D77AE9DB19CDD0E48118F692B79CFB3FEB9F2F73A07BD9",
+  "安装器": "https://github.com/benxiaoniao/panshi-ide/releases/download/v0.1.1/PanshiIDE-0.1.1-windows-x64-setup.exe",
+  "安装器sha256": "248C734C910327DB004B9BBA3E765E6149185992CD2AF7BCF580C1ED607A9D85",
+  "说明": "0.1.1：适配基石 0.4.1（处理一轮阻塞等待：RPC p50 1.9ms / p95 2.5ms）；新增自解压安装器、.jsh 文件关联、应用内检查更新（sha256 校验）、欢迎页环境体检摘要条、设置页语言服务状态与 AI 测试连接、首启启动耗时记录"
+}

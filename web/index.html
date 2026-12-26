@@ -14,16 +14,42 @@ window.addEventListener('error', function (ev) {
   try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'page.错误', params: { 消息: String(ev.message), 源: String(ev.filename), 行: ev.lineno || 0 } }) }); } catch (e) {}
 });
 window.__推送确认过 = false;
+// 0.4.1 宿主契约（0.1.1-A）：窗口.调用页面(句柄, 事件名, 文本) → 页面收到 __jishiWin("调用", '{"函数":事件名,"载荷":文本}')
+// 这里先把信封拆开还原成 (事件名, 载荷) 再转交，下面的兜底与 app.js 都按老形状写。
 window.__jishiWin = function (ev, payload) {
-  if (window.__jishiWinReady) { window.__jishiWinReady(ev, payload); return; }
-  if (ev === '推送' && !window.__推送确认过) {
-    window.__推送确认过 = true;
-    try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'events.唤醒确认', params: {} }) }); } catch (e) {}
+  var 事件 = ev, 载 = payload;
+  if (ev === '调用' && typeof payload === 'string') {
+    try { var 封 = JSON.parse(payload); 事件 = 封.函数; 载 = 封.载荷; } catch (e) {}
   }
+  if (window.__jishiWinReady) { window.__jishiWinReady(事件, 载); return true; }
+  if (事件 === '推送' && !window.__推送确认过) {
+    window.__推送确认过 = true;
+    try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'events.唤醒确认', params: { 时: Date.now() } }) }); } catch (e) {}
+  }
+  return true;
 };
+// 0.4.1：宿主注入了 window.ipc 桥；页面挂好 __jishiWin 后要报一次「宿主事件就绪」，否则 调用页面 返回假。
+// 实测 0.4.1：window.ipc 在 <head> 内联脚本执行时还没注入（放 body 末尾才有）→ 轮询等它就绪再报。
+window.__报宿主就绪 = function () {
+  try {
+    if (window.ipc && window.ipc.postMessage) {
+      window.ipc.postMessage(JSON.stringify({ op: '宿主事件就绪' }));
+      window.__报过 = true;
+      window.__报次数 = (window.__报次数 || 0) + 1;
+      return true;
+    }
+  } catch (e) { window.__报错误 = String(e); }
+  return false;
+};
+if (!window.__报宿主就绪()) {
+  var __就绪定时 = setInterval(function () {
+    if (window.__报宿主就绪()) clearInterval(__就绪定时);
+  }, 30);
+  setTimeout(function () { clearInterval(__就绪定时); }, 8000);
+}
 try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'page.就绪', params: { 推送: false, 版本: 'inline' } }) }); } catch (e) {}
 </script>
-<link rel="stylesheet" href="style.css?v=0.7.0.8">
+<link rel="stylesheet" href="style.css?v=0.7.1.0">
 </head>
 <body>
 <div id="toolbar">
@@ -57,6 +83,7 @@ try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'page.就�
       <div class="wel-box">
         <div class="wel-title">磐石 IDE</div>
         <div class="wel-sub" id="wel-ver"></div>
+        <div id="wel-env" class="wel-env" title="点击打开嵌入式面板看完整环境体检"></div>
         <div class="wel-quick">
           <button id="btn-wel-docs">打开文档站</button>
           <button id="btn-wel-palette">命令面板</button>
@@ -165,11 +192,20 @@ try { fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'page.就�
     <label>API 地址 <input id="set-ai-url" style="width:190px"></label>
     <label>模型 <input id="set-ai-model" style="width:190px"></label>
     <label>API 密钥 <input id="set-ai-key" type="password" style="width:190px"></label>
+    <div class="set-row"><button id="set-ai-test">测试连接</button><span id="set-ai-test-res" class="set-note"></span></div>
+    <h3>语言服务</h3>
+    <div id="set-lsp" class="set-list"></div>
+    <h3>文件关联与更新</h3>
+    <div class="set-row"><button id="set-assoc">关联 .jsh 文件</button><button id="set-unassoc">取消关联</button><span id="set-assoc-state" class="set-note"></span></div>
+    <div class="set-row"><span id="set-ver" class="set-note"></span></div>
+    <label>更新源 <input id="set-update-src" style="width:250px" placeholder="update.json 地址"></label>
+    <div class="set-row"><button id="set-update-check">检查更新</button><button id="set-update-dl">下载并校验</button></div>
+    <div id="set-update-res" class="set-note"></div>
     <div><button id="set-save">保存设置</button> <button id="set-close">关闭</button></div>
   </div>
 </div>
 <script src="vs/loader.js"></script>
 <script src="基石语法.js"></script>
-<script src="app.js?v=0.7.0.8"></script>
+<script src="app.js?v=0.7.1.0"></script>
 </body>
 </html>

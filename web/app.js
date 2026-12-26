@@ -328,9 +328,10 @@ async function boot() {
   }).catch(() => { /* ignore */ });
   await Promise.all([infoP, loadLangs(), loadPlugins(), loadTree()]);
   await 载入示例();
+  await 载入环境摘要();
   bindUI();
   renderWelcome();
-  rpc('page.就绪', { 推送: true, 版本: S.版本 }).catch(() => {});
+  rpc('page.就绪', { 推送: true, 版本: S.版本, 窗开: Math.round(performance.now()) }).catch(() => { });
 }
 
 // 语言注册表：可用性由宿主真跑一次 --version 判定；不可用的语言直接挡掉，别让每个请求都等超时
@@ -411,24 +412,43 @@ async function 拉事件() {
   }
 }
 // 推送两条路：
-//  ① 0.4.0（M7-3）宿主在 推() 后经 窗口.调用页面(窗号, "推送", 序号) 即时唤醒 —— 收到立刻拉，
-//     延迟从「最多 120ms」降到「一拍(8ms)」：诊断、运行输出、树刷新、测试/调试行都受益；
-//  ② 120ms 轮询兜底（推送通道不可用/丢唤醒时照旧）；同一序号只分发一次（末序号去重）。
-setInterval(拉事件, 120);
-// 0.4.0 实测（M7-3 排障）：window.__jishiWin 的占位定义在 index.html 头部内联脚本里——
-// 宿主在「页面导航完成」那一刻探测它，定义晚了会被当成「没登记处理函数」，之后 调用页面 全部排队。
-// 这里把真正的分发器挂到占位函数转交的 __jishiWinReady 上；首次唤醒确认也由占位那边兜底。
+//  ① 0.1.1-A（基石 0.4.1 契约）宿主在 推() 后经 窗口.调用页面(窗号, "推送", 序号) 即时唤醒：
+//     页面 __jishiWin("调用", '{"函数":"推送","载荷":"序号"}') 收到立刻拉，延迟降到「一拍」；
+//     首次收到回执 events.唤醒确认{时:Date.now()}，宿主据此确认通道真的通并记唤醒耗时；
+//  ② 兜底轮询：确认即时通道前 120ms 一拍；确认后放宽到 ~2.4s 一拍（约 0.42 次/秒，省空闲请求）；
+//     同一序号只分发一次（末序号去重）。
+let 轮询计数 = 0;
+setInterval(() => {
+  if (window.__推送确认过) {
+    轮询计数 += 1;
+    if (轮询计数 % 20 !== 0) return;
+  }
+  拉事件();
+}, 120);
+// 0.4.0 实测（M7-3 排障）/ 0.4.1 契约（0.1.1-A）：window.__jishiWin 的占位定义在 index.html 头部内联脚本里，
+// 占位已负责拆「调用」信封并把 0.4.1 的「宿主事件就绪」报给宿主；这里只挂真正的分发器。
 window.__jishiWinReady = function (ev, payload) {
+  if (ev === '调用' && typeof payload === 'string') {
+    try { const 封 = JSON.parse(payload); ev = 封.函数; payload = 封.载荷; } catch (e) { /* 非信封原样处理 */ }
+  }
   if (ev === '推送') {
-    // 首次收到即时唤醒回执一次（宿主日志留痕：验证 窗口.调用页面 → __jishiWin 通道真的通）
-    if (!window.__推送确认过) { window.__推送确认过 = true; rpc('events.唤醒确认', {}).catch(() => {}); }
+    if (!window.__推送确认过) {
+      window.__推送确认过 = true;
+      rpc('events.唤醒确认', { 时: Date.now() }).catch(() => {});
+    }
     拉事件(); return;
   }
-  if (ev !== '调用') return;
+  // 宿主 调用页面(窗号, 事件名, 文本) 拆开信封后：能 JSON 解析出 {函数, 载荷} 就当事件直接分发
   let 单;
   try { 单 = JSON.parse(payload); } catch (e) { return; }
-  分发事件({ 序: 1e12 + Date.now(), 函数: 单.函数, 载荷: 单.载荷 });
+  if (单 && 单.函数) 分发事件({ 序: 1e12 + Date.now(), 函数: 单.函数, 载荷: 单.载荷 });
 };
+// 0.1.1-A 联调（2026-12-26 真窗实测）：头部内联脚本报的「宿主事件就绪」页面自报收到了（报过=真），
+// 但宿主那边像是没登记上（调用页面返回真、页面 __jishiWin 不触发）。补报两次：脚本跑完一次、window.load 一次。
+window.__jishiWinReady && (function () {
+  try { window.__报宿主就绪 && window.__报宿主就绪(); } catch (e) {}
+  window.addEventListener('load', function () { try { window.__报宿主就绪 && window.__报宿主就绪(); } catch (e) {} });
+})();
 
 async function loadTree() {
   const r = await rpc('fs.tree');
@@ -1726,7 +1746,98 @@ async function doSearch(q) {
 function openSettings() {
   $('set-font').value = S.settings.字体;
   $('set-timeout').value = S.settings.运行超时;
+  $('set-update-src').value = S.settings.更新源 || '';
+  $('set-ver').textContent = '当前版本 ' + (S.版本 || '?');
+  $('set-update-res').textContent = '';
+  $('set-update-res').className = 'set-note';
+  $('set-ai-test-res').textContent = '';
+  $('set-ai-test-res').className = 'set-note';
+  $('set-assoc-state').textContent = '';
   $('settings').classList.remove('hidden');
+  刷新语言状态();
+  刷新关联状态();
+}
+
+// ── 0.1.1-C 环境自检：欢迎页摘要条（数据来自宿主 环境.摘要）────────
+let 环境摘要 = null;
+async function 载入环境摘要() {
+  try { 环境摘要 = await rpc('环境.摘要'); } catch (e) { 环境摘要 = null; }
+  render欢迎环境();
+}
+
+function render欢迎环境() {
+  const 盒 = $('wel-env');
+  if (!盒) return;
+  const e = 环境摘要;
+  if (!e) { 盒.innerHTML = ''; return; }
+  盒.innerHTML = '';
+  const 基 = e.基石 || {};
+  const 加 = (文, 类, 题) => {
+    const d = document.createElement('span');
+    d.className = 'chip ' + 类;
+    d.textContent = 文;
+    if (题) d.title = 题;
+    if (类 === 'ok') d.onclick = () => { setPanel('emb'); embCheck(); };
+    盒.appendChild(d);
+  };
+  加((基.够 ? '✓ ' : '✗ ') + (基.说明 || '基石未检测到'), 基.够 ? 'ok' : 'bad', '基石路径：' + (基.路径 || ''));
+  const wv = e.WebView2 || {};
+  if (wv.在) 加('✓ WebView2 ' + (wv.版本 || ''), 'ok', 'WebView2 Runtime 目录：' + (wv.目录 || ''));
+  else 加('✗ 缺 WebView2 Runtime', 'bad', '装 Microsoft Edge WebView2 Runtime 后才能打开窗口');
+  const 语 = e.语言 || {};
+  if (语.总 > 0) {
+    const 未装 = 语.没装们 || [];
+    const 失败 = 语.失败们 || [];
+    let 文 = '✓ 语言服务 ' + 语.可用 + '/' + 语.总 + ' 可用';
+    if (语.就绪 > 0) 文 += ' · ' + 语.就绪 + ' 已就绪';
+    加(文, 失败.length ? 'bad' : (未装.length ? 'warn' : 'ok'), 未装.length ? '未装：' + 未装.join('、') + '（设置里看每门安装提示）' : '全部语言服务可用');
+    for (const f of 失败) 加('✗ ' + f.语言 + ' 启动失败', 'bad', f.错误 || '');
+  }
+  if (e.板卡) 加('板卡 ' + e.板卡, 'ok', '点击打开嵌入式面板做完整环境体检');
+  const 导 = [];
+  if (基.够 === false) 导.push('基石语言：' + (基.说明 || '') + ' → 装好新版基石后重新启动 IDE。');
+  if (wv.在 === false) 导.push('缺 WebView2 Runtime：装 Microsoft Edge WebView2 Runtime（Evergreen）后重新启动 IDE，否则窗口打不开。');
+  if (语.失败们 && 语.失败们.length) 导.push('语言服务启动失败：' + 语.失败们.map(f => f.语言 + '（' + f.错误 + '）').join('；'));
+  if (语.没装们 && 语.没装们.length) 导.push('未安装的语言服务（不影响编写基石）：' + 语.没装们.join('、') + '，设置页「语言服务」有每门的安装提示。');
+  if (导.length) {
+    const g = document.createElement('div');
+    g.className = 'guide';
+    g.textContent = '环境提示：' + 导.join(' ');
+    盒.appendChild(g);
+  }
+}
+
+async function 刷新语言状态() {
+  const 盒 = $('set-lsp');
+  if (!盒) return;
+  盒.textContent = '探测中…';
+  try {
+    const r = await rpc('lsp.状态');
+    const 列 = r.语言们 || [];
+    盒.innerHTML = '';
+    for (const it of 列) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const 类 = (it.状态 === '已就绪' || it.状态 === '可用') ? 'st-ok' : (it.状态 === '没装' ? 'st-dim' : 'st-bad');
+      let 文 = it.名 + ' · ' + it.状态;
+      if (类 === 'st-ok') 文 += ' · ' + (it.版本 || '');
+      if (it.状态 === '没装') 文 += '（' + (it.提示 || '') + '）';
+      if (it.错误) 文 += '：' + it.错误;
+      row.title = 文 + (it.根 ? '\n根：' + it.根 : '');
+      const sp = document.createElement('span');
+      sp.className = 类;
+      sp.textContent = 文;
+      row.appendChild(sp);
+      盒.appendChild(row);
+    }
+  } catch (e) { 盒.textContent = '语言状态取不到：' + e.message; }
+}
+
+async function 刷新关联状态() {
+  try {
+    const r = await rpc('关联.状态');
+    $('set-assoc-state').textContent = r.已关联 ? '已关联 .jsh（当前用户）' : '未关联 .jsh';
+  } catch (e) { $('set-assoc-state').textContent = ''; }
 }
 
 // ── M6-2 欢迎页：没有打开任何标签时占住编辑区 ──────────────────────
@@ -1774,6 +1885,7 @@ function renderWelcome() {
   $('wel-ver').textContent = (S.版本 ? '版本 ' + S.版本 : '') +
     (S.基石版本 ? ' · 基石语言 ' + S.基石版本 : '') +
     (S.工程根 ? ' · ' + S.工程根 : '');
+  render欢迎环境();
 
   const 近 = $('wel-recent');
   近.innerHTML = '';
@@ -1898,7 +2010,8 @@ function bindUI() {
   $('set-save').onclick = async () => {
     const p = {
       字体: parseInt($('set-font').value, 10) || 14,
-      运行超时: parseInt($('set-timeout').value, 10) || 30
+      运行超时: parseInt($('set-timeout').value, 10) || 30,
+      更新源: ($('set-update-src').value || '').trim()
     };
     S.settings = await rpc('config.set', p);
     editor.updateOptions({ fontSize: S.settings.字体 });
@@ -1931,6 +2044,58 @@ function bindUI() {
       aiInit();
     } catch (e) { /* 设置保存失败静默 */ }
   });
+  // ── 0.1.1-F2 AI 测试连接 / B2 文件关联 / B3 应用内更新 ──
+  $('set-ai-test').onclick = async () => {
+    const 显 = $('set-ai-test-res');
+    显.className = 'set-note';
+    显.textContent = '保存并探测中…';
+    try {
+      await rpc('ai.设置存', { 端点: $('set-ai-url').value, 模型: $('set-ai-model').value, 密钥: $('set-ai-key').value });
+      S.ai.设置 = null;
+      const r = await rpc('ai.测试', {});
+      显.textContent = r.说明 || (r.ok ? '连通' : '失败');
+      显.className = 'set-note ' + (r.ok ? 'ok' : 'bad');
+    } catch (e) { 显.textContent = '测试失败：' + e.message; 显.className = 'set-note bad'; }
+  };
+  const 关联 = async 开 => {
+    const 显 = $('set-assoc-state');
+    显.textContent = '处理中…';
+    try {
+      const r = await rpc('关联.设置', { 开 });
+      显.textContent = r.说明 || (r.ok ? '完成' : '失败');
+      await 刷新关联状态();
+    } catch (e) { 显.textContent = '失败：' + e.message; }
+  };
+  $('set-assoc').onclick = () => 关联(true);
+  $('set-unassoc').onclick = () => 关联(false);
+  const 显示更新 = (文, 好) => {
+    const d = $('set-update-res');
+    d.textContent = 文;
+    d.className = 'set-note ' + (好 === true ? 'ok' : (好 === false ? 'bad' : ''));
+  };
+  $('set-update-check').onclick = async () => {
+    try {
+      const 源 = $('set-update-src').value.trim();
+      if (源 !== (S.settings.更新源 || '')) S.settings = await rpc('config.set', { 更新源: 源 });
+    } catch (e) { /* 存更新源失败不拦检查 */ }
+    显示更新('检查中…', null);
+    try {
+      const r = await rpc('更新.检查', {});
+      if (!r.ok) { 显示更新(r.说明 || '检查失败', false); return; }
+      if (r.有新) 显示更新('发现新版本 ' + r.最新 + '（当前 ' + r.当前 + '）' + (r.说明 ? '：' + r.说明 : ''), true);
+      else 显示更新('已是最新（' + r.当前 + '）', true);
+    } catch (e) { 显示更新('检查失败：' + e.message, false); }
+  };
+  $('set-update-dl').onclick = async () => {
+    const 按 = $('set-update-dl');
+    按.disabled = true;
+    显示更新('下载、校验、解压中（约 26MB）…', null);
+    try {
+      const r = await rpc('更新.应用', {});
+      显示更新((r.ok ? '✓ ' : '✗ ') + (r.说明 || '完成'), r.ok === true);
+    } catch (e) { 显示更新('更新失败：' + e.message, false); }
+    按.disabled = false;
+  };
   document.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') { $('settings').classList.add('hidden'); }
   });
